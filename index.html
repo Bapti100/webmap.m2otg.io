@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Titre site web</title>
+  <link rel="stylesheet" href="style.css" />
+  <link href="https://unpkg.com/maplibre-gl@2.1.9/dist/maplibre-gl.css" rel="stylesheet" />
+</head>
+<body>
+  <div class="box">
+
+    <!-- ─── EN-TÊTE ─── -->
+    <div class="title-container">
+      <h4>Titre site web</h4>
+      <div class="source-info">
+        <p>Sources : BD TOPO (routes) · végétation issue de données satellitaires</p>
+      </div>
+    </div>
+
+    <div class="app">
+
+      <!-- ─── PANNEAU GAUCHE : choix de l'itinéraire (visuel uniquement) ─── -->
+      <aside class="panel">
+
+        <!-- Curseur distance (boucle) : 3 crans uniquement : 2 / 5 / 10 km -->
+        <div class="panel-block">
+          <label class="panel-label" for="distance">Distance de la boucle</label>
+          <input type="range" id="distance" class="slider" min="0" max="2" step="1" value="1" list="crans-distance">
+          <datalist id="crans-distance">
+            <option value="0" label="2 km"></option>
+            <option value="1" label="5 km"></option>
+            <option value="2" label="10 km"></option>
+          </datalist>
+          <div class="slider-ticks">
+            <span>2 km</span><span>5 km</span><span>10 km</span>
+          </div>
+        </div>
+
+        <!-- Interrupteur Boucle / A vers B -->
+        <div class="panel-block">
+          <span class="panel-label">Type d'itinéraire</span>
+          <label class="switch">
+            <input type="checkbox" id="mode-itineraire">
+            <span class="switch-track">
+              <span class="switch-opt switch-opt-left">Boucle</span>
+              <span class="switch-opt switch-opt-right">A → B</span>
+              <span class="switch-thumb"></span>
+            </span>
+          </label>
+        </div>
+
+        <!-- Point de départ -->
+        <div class="panel-block">
+          <label class="panel-label" for="adresse-depart">Point de départ</label>
+          <div class="search-row">
+            <input type="text" id="adresse-depart" class="search-input" placeholder="Choisissez un point de départ">
+            <button type="button" class="pick-btn" title="Choisir sur la carte" aria-label="Choisir le départ sur la carte">
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                <path fill="currentColor" d="M12 2a7 7 0 0 0-7 7c0 5.25 7 13 7 13s7-7.75 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- Destination -->
+        <div class="panel-block">
+          <label class="panel-label" for="adresse-arrivee">Destination</label>
+          <div class="search-row">
+            <input type="text" id="adresse-arrivee" class="search-input" placeholder="Choisissez une destination">
+            <button type="button" class="pick-btn" title="Choisir sur la carte" aria-label="Choisir la destination sur la carte">
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                <path fill="currentColor" d="M12 2a7 7 0 0 0-7 7c0 5.25 7 13 7 13s7-7.75 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- Barre de végétation le long de l'itinéraire (données arbitraires) -->
+        <div class="panel-block">
+          <span class="panel-label">Végétation le long de l'itinéraire</span>
+          <div class="veg-bar" aria-label="Végétation le long de l'itinéraire">
+            <span class="seg-vert" style="flex:5"></span>
+            <span class="seg-blanc" style="flex:1"></span>
+            <span class="seg-vert" style="flex:2"></span>
+            <span class="seg-blanc" style="flex:1"></span>
+            <span class="seg-vert" style="flex:4"></span>
+            <span class="seg-blanc" style="flex:2"></span>
+            <span class="seg-vert" style="flex:6"></span>
+          </div>
+          <div class="veg-bar-scale"><span>Départ</span><span>Arrivée</span></div>
+        </div>
+
+        <!-- Infographie : répartition végétation / eau / urbain (données arbitraires) -->
+        <div class="panel-block panel-info">
+          <span class="panel-label">Composition de l'itinéraire</span>
+          <div class="infographie">
+            <div class="info-row info-row-top">
+              <div class="info-cell info-foret" style="flex:3"><span>Forêt</span><strong>45 %</strong></div>
+              <div class="info-cell info-eau" style="flex:1"><span>Eau</span><strong>15 %</strong></div>
+            </div>
+            <div class="info-row info-row-bottom">
+              <div class="info-cell info-urbain"><span>Urbain</span><strong>40 %</strong></div>
+            </div>
+          </div>
+          <p class="kcal">
+            Kcal dépensées : <strong>500</strong><br>
+            Représente 20 % de vos dépenses journalières en plus.
+          </p>
+        </div>
+      </aside>
+
+      <!-- ─── CARTE + 3 ITINÉRAIRES ─── -->
+      <section class="carte_localisation">
+        <div class="map-wrapper">
+          <div id="map"></div>
+          <div id="map-message" class="map-message" hidden></div>
+
+          <!-- Légende (cases à cocher = afficher / masquer les couches) -->
+          <div class="legend" id="legend">
+            <p class="legend-title">Légende</p>
+            <label><input type="checkbox" data-layers="vegetation-fill,vegetation-outline" checked>
+              <span class="legend-swatch sw-vegetation"></span>Végétation</label>
+            <label><input type="checkbox" data-layers="routes-roads" checked>
+              <span class="legend-swatch sw-route"></span>Routes</label>
+            <label><input type="checkbox" data-layers="routes-chemins" checked>
+              <span class="legend-swatch sw-chemin"></span>Chemins</label>
+          </div>
+        </div>
+
+        <!-- Les 3 itinéraires proposés par l'algorithme (visuel uniquement) -->
+        <div class="itineraires-bar">
+          <button type="button" class="itin-btn itin-vegetation">Itinéraire végétation</button>
+          <button type="button" class="itin-btn itin-eau">Itinéraire eau</button>
+          <button type="button" class="itin-btn itin-pollution">Itinéraire sans pollution</button>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <footer>
+    <p>Site web réalisé en collaboration dans le cadre d'un projet de groupe.</p>
+  </footer>
+
+  <script src="https://unpkg.com/maplibre-gl@2.1.9/dist/maplibre-gl.js"></script>
+  <script src="https://unpkg.com/@turf/turf@6/turf.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

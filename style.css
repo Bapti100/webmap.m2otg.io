@@ -1,0 +1,417 @@
+/* =============================================
+   IMPORTS ET VARIABLES GLOBALES
+============================================= */
+@import url('https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;600&display=swap');
+
+:root {
+    --primary-color: #1E1E1E;
+    --secondary-color: #F4F4F4;
+    --accent-color: #FACC15;
+    --text-color: #333333;
+    --gray-color: #A0A0A0;
+    --background-color: #f8f9fa;
+    --white: #ffffff;
+    --border-color: #dddddd;
+
+    --blue: #1d4ed8;
+    --blue-dark: #1e3a8a;
+    --green: #2fb344;
+    --green-dark: #036237;
+    --water: #1aa0d8;
+    --urban: #f1f1f1;
+    --grey-itin: #8a8d91;
+
+    --spacing-sm: 10px;
+    --spacing-md: 20px;
+    --spacing-lg: 30px;
+    --border-radius: 5px;
+    --border-width: 1px;
+}
+
+/* =============================================
+   RESET ET STYLES DE BASE
+============================================= */
+* {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+}
+
+html, body {
+    font-family: 'Poppins', sans-serif;
+    color: var(--text-color);
+    line-height: 1.5;
+}
+
+body {
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+    background-color: var(--background-color);
+    overflow-x: hidden;
+}
+
+/* =============================================
+   COMPOSANTS PRINCIPAUX
+============================================= */
+.box {
+    width: 95%;
+    max-width: 1800px;
+    margin: var(--spacing-md) auto;
+    background: var(--white);
+    padding: var(--spacing-lg);
+    border-radius: var(--border-radius);
+    box-shadow: 0 0 15px rgba(0, 0, 0, 0.1);
+    flex: 1;
+}
+
+.title-container {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: var(--spacing-md);
+}
+
+h4 {
+    font-size: 1.8rem;
+    margin: 0;
+    padding-bottom: var(--spacing-sm);
+    border-bottom: 2px solid var(--accent-color);
+    color: var(--primary-color);
+    display: inline-block;
+}
+
+.source-info {
+    font-size: 0.85rem;
+    color: var(--gray-color);
+}
+
+/* =============================================
+   DISPOSITION : PANNEAU + CARTE
+============================================= */
+.app {
+    display: flex;
+    gap: var(--spacing-md);
+    height: 78vh;
+    min-height: 560px;
+}
+
+/* =============================================
+   PANNEAU GAUCHE
+============================================= */
+.panel {
+    flex: 0 0 320px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 14px;
+    border: var(--border-width) solid var(--border-color);
+    border-radius: var(--border-radius);
+    background: var(--white);
+    overflow-y: auto;
+}
+
+.panel-block {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.panel-label {
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--primary-color);
+}
+
+/* ─── Curseur à 3 crans ─── */
+.slider {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 6px;
+    border-radius: 3px;
+    background: var(--border-color);
+    outline: none;
+    cursor: pointer;
+}
+.slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: var(--accent-color);
+    border: 2px solid var(--primary-color);
+}
+.slider::-moz-range-thumb {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--accent-color);
+    border: 2px solid var(--primary-color);
+}
+.slider-ticks {
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.72rem;
+    color: var(--gray-color);
+    padding: 0 2px;
+}
+
+/* ─── Interrupteur Boucle / A → B ─── */
+.switch { display: block; cursor: pointer; }
+.switch input { position: absolute; opacity: 0; pointer-events: none; }
+
+.switch-track {
+    position: relative;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    height: 36px;
+    border: 1.5px solid var(--primary-color);
+    border-radius: 20px;
+    background: var(--white);
+    overflow: hidden;
+    font-size: 0.8rem;
+    font-weight: 600;
+}
+.switch-opt {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: color 0.2s;
+}
+.switch-thumb {
+    position: absolute;
+    top: 0; left: 0;
+    width: 50%;
+    height: 100%;
+    background: var(--accent-color);
+    border-radius: 20px;
+    transition: transform 0.2s ease;
+}
+.switch input:checked + .switch-track .switch-thumb { transform: translateX(100%); }
+.switch input:focus-visible + .switch-track { outline: 2px solid var(--blue); outline-offset: 2px; }
+
+/* ─── Champs de recherche d'adresse ─── */
+.search-row {
+    display: flex;
+    gap: 6px;
+}
+.search-input {
+    flex: 1;
+    min-width: 0;
+    height: 40px;
+    padding: 0 12px;
+    font-family: 'Poppins', sans-serif;
+    font-size: 0.85rem;
+    color: var(--white);
+    background: var(--blue);
+    border: 2px solid var(--blue);
+    border-radius: var(--border-radius);
+    outline: none;
+}
+.search-input::placeholder { color: rgba(255, 255, 255, 0.85); }
+.search-input:focus { background: var(--blue-dark); border-color: var(--blue-dark); }
+
+.pick-btn {
+    flex: 0 0 40px;
+    height: 40px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--blue);
+    background: var(--white);
+    border: 2px solid var(--blue);
+    border-radius: var(--border-radius);
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s;
+}
+.pick-btn:hover { background: var(--blue); color: var(--white); }
+
+/* ─── Barre de végétation ─── */
+.veg-bar {
+    display: flex;
+    height: 22px;
+    border: var(--border-width) solid var(--border-color);
+    border-radius: 3px;
+    overflow: hidden;
+}
+.seg-vert  { background: var(--green); }
+.seg-blanc { background: var(--white); }
+.veg-bar-scale {
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.7rem;
+    color: var(--gray-color);
+}
+
+/* ─── Infographie (aire proportionnelle) ─── */
+.panel-info { margin-top: auto; }
+
+.infographie {
+    display: flex;
+    flex-direction: column;
+    height: 150px;
+    border: var(--border-width) solid var(--border-color);
+}
+.info-row { display: flex; }
+.info-row-top    { flex: 60; }   /* forêt + eau = 60 % de la hauteur */
+.info-row-bottom { flex: 40; }   /* urbain      = 40 % de la hauteur */
+
+.info-cell {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.78rem;
+    line-height: 1.2;
+}
+.info-cell strong { font-size: 0.95rem; }
+.info-foret  { background: var(--green); color: var(--white); border-right: 1px solid var(--white); }
+.info-eau    { background: var(--water); color: var(--white); }
+.info-urbain { flex: 1; background: var(--urban); color: var(--text-color); border-top: 1px solid var(--white); }
+
+.kcal {
+    font-size: 0.72rem;
+    color: var(--gray-color);
+}
+.kcal strong { color: var(--text-color); }
+
+/* =============================================
+   CARTE
+============================================= */
+.carte_localisation {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    border: var(--border-width) solid var(--border-color);
+    border-radius: var(--border-radius);
+    background: var(--white);
+    overflow: hidden;
+}
+
+.map-wrapper {
+    position: relative;
+    flex: 1;
+    min-height: 300px;
+}
+#map {
+    position: absolute;
+    inset: 0;
+}
+
+.map-message {
+    position: absolute;
+    left: 50%;
+    top: 14px;
+    transform: translateX(-50%);
+    z-index: 5;
+    width: min(90%, 560px);
+    padding: 10px 14px;
+    font-size: 0.8rem;
+    color: #d32f2f;
+    background: #ffebee;
+    border: 1px solid #f5c2c7;
+    border-radius: var(--border-radius);
+    text-align: center;
+}
+.map-message[hidden] { display: none; }
+
+/* ─── Légende ─── */
+.legend {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    z-index: 3;
+    padding: 8px 12px;
+    background: rgba(255, 255, 255, 0.92);
+    border: var(--border-width) solid var(--border-color);
+    border-radius: var(--border-radius);
+    font-size: 0.75rem;
+}
+.legend-title { font-weight: 600; margin-bottom: 4px; }
+.legend label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 0;
+    cursor: pointer;
+}
+.legend-swatch {
+    display: inline-block;
+    width: 22px;
+    height: 10px;
+    border-radius: 2px;
+}
+.sw-vegetation { background: rgba(25, 164, 88, 0.45); border: 1px solid var(--green-dark); }
+.sw-route  { height: 3px; background: #4a4a4a; }
+.sw-chemin { height: 0; border-top: 2px dashed #8B5A2B; }
+
+/* ─── Popup MapLibre ─── */
+.popup { font-family: 'Poppins', sans-serif; font-size: 0.78rem; }
+.popup strong { display: block; margin-bottom: 4px; }
+.popup td:first-child { color: var(--gray-color); padding-right: 8px; white-space: nowrap; }
+
+/* ─── Les 3 itinéraires ─── */
+.itineraires-bar {
+    display: flex;
+    gap: var(--spacing-sm);
+    padding: 10px;
+    border-top: var(--border-width) solid var(--border-color);
+    background: var(--white);
+    flex-shrink: 0;
+}
+.itin-btn {
+    flex: 1;
+    height: 40px;
+    font-family: 'Poppins', sans-serif;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--white);
+    border: 2px solid transparent;
+    border-radius: var(--border-radius);
+    cursor: pointer;
+    transition: filter 0.15s;
+}
+.itin-btn:hover { filter: brightness(1.1); }
+.itin-vegetation { background: var(--green); }
+.itin-eau        { background: var(--water); }
+.itin-pollution  { background: var(--grey-itin); }
+
+/* =============================================
+   PIED DE PAGE
+============================================= */
+footer {
+    text-align: center;
+    padding: var(--spacing-md);
+    font-size: 0.9rem;
+    color: var(--gray-color);
+    background-color: var(--secondary-color);
+    margin-top: auto;
+    width: 100%;
+}
+
+/* =============================================
+   RESPONSIVE DESIGN
+============================================= */
+@media (max-width: 900px), (orientation: portrait) {
+    .box { padding: var(--spacing-md); }
+
+    .title-container {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: var(--spacing-sm);
+    }
+
+    .app {
+        flex-direction: column;
+        height: auto;
+    }
+    .panel { flex: none; overflow-y: visible; }
+    .infographie { height: 140px; }
+    .carte_localisation { height: 70vh; min-height: 420px; }
+    .itineraires-bar { flex-direction: column; }
+    h4 { font-size: 1.5rem; }
+}
