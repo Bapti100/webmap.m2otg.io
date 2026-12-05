@@ -1,61 +1,87 @@
-const R = require("./routing.js");
-const assert = require("assert");
+/* =============================================================================
+   geocoding.js : adresse → latitude / longitude
 
-function edge(a, b, len, part, extra = {}) {
-  const aire = len * 20;
-  return { type: "Feature", properties: { longueur_m: len, aire, surface_vege: part * aire, part_vege: part,
-           classe: part >= 0.2 ? "vege" : "autre", nature: "Chemin", ...extra },
-           geometry: { type: "LineString", coordinates: [a, b] } };
-}
-const A=[7.70,48.60], B=[7.72,48.60], C=[7.71,48.61], D=[7.71,48.62], E=[7.71,48.59], F=[7.60,48.50], G=[7.61,48.50];
+   Service : API de géocodage de la Géoplateforme (IGN), qui a repris l'API Adresse
+   de la Base Adresse Nationale. Pas de clé nécessaire.
+        https://data.geopf.fr/geocodage/search/?q=...&limit=5&autocomplete=1&lat=..&lon=..
+   Réponse : GeoJSON (FeatureCollection). Chaque feature a
+        geometry.coordinates = [longitude, latitude]
+        properties.label     = libellé complet (ex. « 1 Avenue de l'Europe 67000 Strasbourg »)
+        properties.context   = département, région
+   Limite indiquée par l'IGN : 50 requêtes / seconde / IP.
 
-// Court (1000 m, 0 % vege) / détour C (1200 m, 100 %) / détour D (2000 m, 100 % : hors budget 50 % = 1500 m)
-// Détour E : 1100 m à 40 %. Composante isolée F-G.
-const gj = { type: "FeatureCollection", features: [
-  edge(A,B,1000,0.0),
-  edge(A,C,600,1.0), edge(C,B,600,1.0),
-  edge(A,D,1000,1.0), edge(D,B,1000,1.0),
-  edge(A,E,550,0.4), edge(E,B,550,0.4),
-  edge(F,G,300,0.5),
-  edge([7.9,48.9],[7.91,48.9],100,0.5,{nature:"Autoroute"}),
-]};
-const g = R.buildGraph(gj, { excludedNatures: ["Autoroute"] });
-assert.strictEqual(g.skipped, 1, "autoroute exclue");
-assert.strictEqual(g.nComponents, 2, "2 composantes");
+   Ancienne adresse (api-adresse.data.gouv.fr) : en cours d'arrêt au profit de celle-ci.
+============================================================================= */
 
-const s = R.snapToNode(g, 7.7001, 48.6001); const t = R.snapToNode(g, 7.7199, 48.6001);
-assert(s && t);
-const res = R.computeRoutes(g, s.node, t.node);
-console.log("tolérance", res.tolerance, "budget", res.budget);
-console.log("rapide    ", res.fastest.length, res.fastest.score.toFixed(3));
-console.log("végétation", res.vegetation.length, res.vegetation.score.toFixed(3));
-assert.strictEqual(res.fastest.length, 1000);
-assert.strictEqual(res.vegetation.length, 1200, "doit choisir le détour C (hors D trop long)");
-assert(res.vegetation.length <= res.budget);
-assert(res.vegetation.score >= res.fastest.score);
-assert(res.vegetation.coords.length === 3, "géométrie A-C-B");
+(function (root) {
+    "use strict";
 
-// Snap sur composante isolée : doit être ignorée (hors réseau principal)
-assert.strictEqual(R.snapToNode(g, 7.60, 48.50), null, "île ignorée");
+    const ENDPOINT  = "https://data.geopf.fr/geocodage/search/";
+    const MIN_CHARS = 3;                 // en dessous, l'API refuse la requête
 
-// Tolérances
-assert.deepStrictEqual([1999,2000,4999,5000,9999,10000].map(R.tolerance), [0.5,0.3,0.3,0.2,0.2,0.1]);
+    /**
+     * Reconnaît des coordonnées saisies à la main : « 48.57610, 7.75320 » (latitude, longitude).
+     * Les deux nombres doivent avoir une partie décimale avec un point, pour ne pas confondre
+     * avec une adresse (« 12 34 »). Séparateur : virgule, point-virgule ou espace.
+     * C'est le format que la carte écrit dans le champ après un pointage.
+     */
+    function parseCoordinates(text) {
+        if (typeof text !== "string") return null;
+        const m = text.trim().match(/^(-?\d{1,3}\.\d+)\s*[,;\s]\s*(-?\d{1,3}\.\d+)$/);
+        if (!m) return null;
+        const lat = parseFloat(m[1]), lon = parseFloat(m[2]);
+        if (Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
+        return { lat, lon };
+    }
 
-// Aucun chemin plus vert possible : même route
-const gj2 = { type:"FeatureCollection", features:[edge(A,B,1000,0.3)] };
-const g2 = R.buildGraph(gj2);
-const r2 = R.computeRoutes(g2, 0, 1);
-assert(r2.sameRoute);
+    /**
+     * Cherche des adresses.
+     * @param {string} query            texte tapé par l'utilisateur
+     * @param {object} [opts]
+     * @param {number} [opts.limit=5]   nombre de suggestions
+     * @param {{lat:number, lon:number}} [opts.bias]  favorise les résultats proches de ce point
+     * @param {AbortSignal} [opts.signal]             pour annuler une requête devenue inutile
+     * @param {Function} [opts.fetchFn]               (tests) remplace fetch
+     * @returns {Promise<Array<{label, context, type, lon, lat}>>}
+     */
+    async function search(query, opts = {}) {
+        const q = (query || "").trim();
+        if (q.length < MIN_CHARS) return [];
 
-// Perf : grille 60x60 (~7000 tronçons)
-const N=60, feats=[]; const P=(i,j)=>[7.7+i*0.001, 48.6+j*0.001];
-for(let i=0;i<N;i++)for(let j=0;j<N;j++){
-  if(i+1<N) feats.push(edge(P(i,j),P(i+1,j),75,Math.random()));
-  if(j+1<N) feats.push(edge(P(i,j),P(i,j+1),111,Math.random()));
-}
-const gg=R.buildGraph({type:"FeatureCollection",features:feats});
-const t0=Date.now(); const rr=R.computeRoutes(gg,0,gg.nodes.length-1);
-console.log("grille", gg.edges.length, "arêtes :", Date.now()-t0, "ms ; rapide", rr.fastest.length.toFixed(0), rr.fastest.score.toFixed(2),
-            "| vég", rr.vegetation.length.toFixed(0), rr.vegetation.score.toFixed(2), "budget", rr.budget.toFixed(0));
-assert(rr.vegetation.length <= rr.budget && rr.vegetation.score >= rr.fastest.score);
-console.log("TOUS LES TESTS OK");
+        const params = new URLSearchParams({
+            q: q.slice(0, 200),
+            limit: String(opts.limit || 5),
+            autocomplete: "1"
+        });
+        if (opts.bias && Number.isFinite(opts.bias.lat) && Number.isFinite(opts.bias.lon)) {
+            params.set("lat", opts.bias.lat.toFixed(5));
+            params.set("lon", opts.bias.lon.toFixed(5));
+        }
+
+        const doFetch = opts.fetchFn || ((url, init) => fetch(url, init));
+        const response = await doFetch(`${ENDPOINT}?${params}`, {
+            signal: opts.signal,
+            headers: { accept: "application/json" }
+        });
+        if (!response.ok) throw new Error(`Géocodage : HTTP ${response.status}`);
+
+        const data = await response.json();
+        return (data.features || []).map(f => {
+            const c = f.geometry && f.geometry.coordinates;
+            const p = f.properties || {};
+            if (!Array.isArray(c) || !Number.isFinite(+c[0]) || !Number.isFinite(+c[1])) return null;
+            return {
+                label:   p.label || p.name || "Adresse",
+                context: p.context || "",
+                type:    p.type || "",
+                lon:     +c[0],
+                lat:     +c[1]
+            };
+        }).filter(Boolean);
+    }
+
+    const api = { search, parseCoordinates, ENDPOINT, MIN_CHARS };
+    if (typeof module !== "undefined" && module.exports) module.exports = api;
+    else root.Geocoding = api;
+
+})(typeof window !== "undefined" ? window : globalThis);
