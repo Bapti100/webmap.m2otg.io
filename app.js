@@ -521,21 +521,18 @@ function fitToRoutes(routes) {
 function updateEnvironment(type, route) {
     $("env-section").hidden = false;
 
-    // Barre : végétation → vert / blanc (urbain) ; rapide → tout le trajet en gris ; eau → bleu (pas encore de données)
+    // Barre : vert = tronçons végétalisés, blanc = urbain, pour tous les types d'itinéraire
+    // (l'eau s'ajoutera en bleu quand les données existeront)
     const bar = $("env-bar");
     bar.innerHTML = "";
 
-    if (type === "rapide") {
-        addBarSegment(bar, "seg-gris", route.length);
-    } else {
-        const runs = [];
-        route.steps.forEach(s => {
-            const last = runs[runs.length - 1];
-            if (last && last.vege === s.vege) last.length += s.length;
-            else runs.push({ vege: s.vege, length: s.length });
-        });
-        runs.forEach(r => addBarSegment(bar, r.vege ? "seg-vert" : "seg-blanc", r.length));
-    }
+    const runs = [];
+    route.steps.forEach(s => {
+        const last = runs[runs.length - 1];
+        if (last && last.vege === s.vege) last.length += s.length;
+        else runs.push({ vege: s.vege, length: s.length });
+    });
+    runs.forEach(r => addBarSegment(bar, r.vege ? "seg-vert" : "seg-blanc", r.length));
     $("env-total").textContent = (route.length / 1000).toFixed(1).replace(".", ",") + " km";
 
     // Composition : végétation / urbain réels ; eau et mix végétation-eau en attente de données (0 %)
