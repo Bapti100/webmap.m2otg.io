@@ -23,21 +23,38 @@ const GRAPH_OPTIONS = {
 
 const MARKER_COLORS = { depart: "#2fb344", arrivee: "#e4003a" };
 
+// Couleur du tracé selon le type d'itinéraire choisi (même teinte que les boutons)
+const ROUTE_COLORS = { vegetation: "#3a9d2e", eau: "#2f80d8", rapide: "#6e6e6e" };
+
+const ANIMATION_MS = 1000;           // durée d'apparition du tracé
+
+// Estimation de la dépense énergétique (marche) : valeurs indicatives
+const KCAL_PER_KG_PER_KM = 0.5;      // ≈ 0,5 kcal par kg et par km parcouru à pied
+const DAILY_KCAL_REF     = 2000;     // dépense journalière de référence (sans âge / taille / sexe)
+const DEFAULT_WEIGHT_KG  = 70;
+
 let map;
-let graph  = null;                       // graphe de routage (routing.js)
-let result = null;                       // dernier résultat { fastest, vegetation, ... }
+let graph  = null;                   // graphe de routage (routing.js)
+let result = null;                   // { fastest, vegetation, ... } pour le trajet courant
+
+const state = {
+    mode:     "ab",                  // "ab" (départ → arrivée) | "loop" (boucle, pas encore calculée)
+    selected: null,                  // "vegetation" | "rapide" | null
+    weightKg: null
+};
 
 const pick = {
-    mode:    null,                       // "depart" | "arrivee" | null
+    mode:    null,                   // "depart" | "arrivee" | null
     nodes:   { depart: null, arrivee: null },
     markers: { depart: null, arrivee: null }
 };
 
+const $ = id => document.getElementById(id);
+
 // ─── INITIALISATION ────────────────────────────────────────────────────────────
 
 document.addEventListener("DOMContentLoaded", () => {
-    const mapDiv = document.getElementById("map");
-    if (!mapDiv) return;
+    if (!$("map")) return;
 
     map = new maplibregl.Map({
         container: "map",
@@ -54,18 +71,60 @@ document.addEventListener("DOMContentLoaded", () => {
             layers: [{ id: "osm", type: "raster", source: "osm" }]
         },
         center: DEFAULT_CENTER,
-        zoom: DEFAULT_ZOOM
+        zoom: DEFAULT_ZOOM,
+        dragRotate: false                 // le nord reste en haut (flèche du nord fixe)
     });
+    map.touchZoomRotate.disableRotation();
 
-    map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "top-left");
+    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-left");
     map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-left");
 
     map.on("load", loadData);
-    setupLegend();
+
+    setupPages();
+    setupDataDialog();
+    setupWeightInput();
+    setupModeSwitch();
     setupPickButtons();
     setupItineraryButtons();
-    setupModeSwitch();
 });
+
+// ─── PAGES (slide accueil ↔ calculateur) ───────────────────────────────────────
+
+function setupPages() {
+    $("btn-go-calc").addEventListener("click", () => showPage(true));
+    $("btn-home").addEventListener("click",    () => showPage(false));
+}
+
+function showPage(calc) {
+    $("pages").classList.toggle("show-calc", calc);
+    $("page-home").inert = calc;          // la page hors écran n'est ni cliquable ni atteignable au clavier
+    $("page-calc").inert = !calc;
+    if (calc) setTimeout(() => map.resize(), 850);   // après la fin du slide
+}
+
+// ─── BASE DE DONNÉES (COUCHES) ─────────────────────────────────────────────────
+
+function setupDataDialog() {
+    $("btn-data").addEventListener("click", () => $("dialog-data").showModal());
+
+    document.querySelectorAll("#dialog-data input[data-layers]").forEach(box => {
+        box.addEventListener("change", () => applyLayerToggle(box));
+    });
+}
+
+function applyLayerToggle(box) {
+    const visibility = box.checked ? "visible" : "none";
+    box.dataset.layers.split(",").forEach(id => {
+        if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", visibility);
+    });
+    // Le liseré blanc est partagé par « Routes » et « Chemins » : visible si l'un des deux l'est
+    const routesOn  = document.querySelector('[data-layers="routes-roads"]').checked;
+    const cheminsOn = document.querySelector('[data-layers="routes-chemins"]').checked;
+    if (map.getLayer("routes-casing")) {
+        map.setLayoutProperty("routes-casing", "visibility", (routesOn || cheminsOn) ? "visible" : "none");
+    }
+}
 
 // ─── CHARGEMENT DES DONNÉES ────────────────────────────────────────────────────
 
@@ -86,10 +145,10 @@ async function loadData() {
         warnIfNotWGS84(vegetation, "végétation");
 
         graph = Routing.buildGraph(troncons, GRAPH_OPTIONS);
-        console.info(
-            `Graphe : ${graph.nodes.length} nœuds, ${graph.edges.length} tronçons ` +
-            `(${graph.skipped} ignorés), ${graph.nComponents} composante(s) connexe(s)`
-        );
+        const stats = `Réseau chargé : ${graph.edges.length} tronçons, ${graph.nodes.length} nœuds ` +
+                      `(${graph.skipped} ignorés, ${graph.nComponents} réseau(x) connexe(s)).`;
+        console.info(stats);
+        $("data-stats").textContent = stats;
 
         map.addSource("vegetation", { type: "geojson", data: vegetation });
         map.addSource("routes",     { type: "geojson", data: troncons });
@@ -98,6 +157,9 @@ async function loadData() {
         addRoutesLayers();
         addItineraryLayers();
         setupMapClicks();
+
+        // Applique l'état des cases cochées avant le chargement
+        document.querySelectorAll("#dialog-data input[data-layers]").forEach(applyLayerToggle);
 
         fitToData(troncons, vegetation);
     } catch (error) {
@@ -116,26 +178,17 @@ async function loadData() {
 function addVegetationLayers() {
     map.addLayer({
         id: "vegetation-fill", type: "fill", source: "vegetation",
-        paint: {
-            "fill-color":   "#19A458",
-            "fill-opacity": 0.45
-        }
+        paint: { "fill-color": "#19A458", "fill-opacity": 0.45 }
     });
-
     map.addLayer({
         id: "vegetation-outline", type: "line", source: "vegetation",
-        paint: {
-            "line-color":   "#036237",
-            "line-width":   0.6,
-            "line-opacity": 0.6
-        }
+        paint: { "line-color": "#036237", "line-width": 0.6, "line-opacity": 0.6 }
     });
 }
 
 function addRoutesLayers() {
     const isChemin = ["==", ["get", "nature"], "Chemin"];
 
-    // Liseré blanc sous toutes les routes pour la lisibilité sur le fond de carte
     map.addLayer({
         id: "routes-casing", type: "line", source: "routes",
         layout: { "line-cap": "round", "line-join": "round" },
@@ -145,8 +198,6 @@ function addRoutesLayers() {
             "line-opacity": 0.8
         }
     });
-
-    // Routes (tout ce qui n'est pas « Chemin »)
     map.addLayer({
         id: "routes-roads", type: "line", source: "routes",
         filter: ["!", isChemin],
@@ -156,8 +207,6 @@ function addRoutesLayers() {
             "line-width": ["interpolate", ["linear"], ["zoom"], 10, 0.6, 14, 2, 18, 5]
         }
     });
-
-    // Chemins : trait pointillé marron
     map.addLayer({
         id: "routes-chemins", type: "line", source: "routes",
         filter: isChemin,
@@ -170,34 +219,23 @@ function addRoutesLayers() {
     });
 }
 
-// Les 2 itinéraires calculés. L'itinéraire végétation est dessiné plus large, en dessous :
-// là où les deux se superposent, on voit le vert dépasser de chaque côté de l'orange.
+// Un seul tracé affiché à la fois, coloré selon le type d'itinéraire choisi (propriété « color »)
 function addItineraryLayers() {
-    map.addSource("itineraires", { type: "geojson", data: emptyCollection() });
-
-    const isVeg = ["==", ["get", "type"], "vegetation"];
-    const isRap = ["==", ["get", "type"], "rapide"];
+    map.addSource("itineraire", { type: "geojson", data: emptyCollection() });
     const round = { "line-cap": "round", "line-join": "round" };
 
     map.addLayer({
-        id: "itin-vegetation-casing", type: "line", source: "itineraires", filter: isVeg, layout: round,
+        id: "itineraire-casing", type: "line", source: "itineraire", layout: round,
         paint: {
             "line-color": "#ffffff",
             "line-width": ["interpolate", ["linear"], ["zoom"], 10, 5, 14, 11, 18, 19]
         }
     });
     map.addLayer({
-        id: "itin-vegetation", type: "line", source: "itineraires", filter: isVeg, layout: round,
+        id: "itineraire-line", type: "line", source: "itineraire", layout: round,
         paint: {
-            "line-color": "#036237",
+            "line-color": ["get", "color"],
             "line-width": ["interpolate", ["linear"], ["zoom"], 10, 3, 14, 7, 18, 13]
-        }
-    });
-    map.addLayer({
-        id: "itin-rapide", type: "line", source: "itineraires", filter: isRap, layout: round,
-        paint: {
-            "line-color": "#ff7a00",
-            "line-width": ["interpolate", ["linear"], ["zoom"], 10, 1.5, 14, 3.5, 18, 7]
         }
     });
 }
@@ -210,7 +248,6 @@ function setupMapClicks() {
     map.on("click", e => {
         if (pick.mode) { handlePick(e.lngLat); return; }
 
-        // Zone de clic de 5 px autour du curseur : les lignes fines sont difficiles à viser
         const box = [[e.point.x - 5, e.point.y - 5], [e.point.x + 5, e.point.y + 5]];
         const features = map.queryRenderedFeatures(box, { layers: clickable });
         if (!features.length) return;
@@ -230,7 +267,7 @@ function setupMapClicks() {
 function buildRoutePopup(p) {
     const nom = [p.nom_collaboratif_gauche, p.nom_collaboratif_droite]
         .filter(Boolean)
-        .filter((n, i, arr) => arr.indexOf(n) === i)   // évite « R DU SAUMON / R DU SAUMON »
+        .filter((n, i, arr) => arr.indexOf(n) === i)
         .join(" / ");
 
     const rows = [
@@ -251,6 +288,30 @@ function buildRoutePopup(p) {
     </div>`;
 }
 
+// ─── TYPE D'ITINÉRAIRE : boucle / départ → arrivée ─────────────────────────────
+
+function setupModeSwitch() {
+    document.querySelectorAll(".seg-btn").forEach(btn => {
+        btn.addEventListener("click", () => setMode(btn.dataset.mode));
+    });
+}
+
+function setMode(mode) {
+    state.mode = mode;
+    document.querySelectorAll(".seg-btn").forEach(b => {
+        const active = b.dataset.mode === mode;
+        b.classList.toggle("active", active);
+        b.setAttribute("aria-pressed", String(active));
+    });
+    $("encart").dataset.mode = mode;
+
+    if (pick.markers.arrivee) pick.markers.arrivee.getElement().style.display = mode === "ab" ? "" : "none";
+    if (pick.mode === "arrivee" && mode === "loop") stopPick();
+
+    clearRoutes();
+    if (mode === "ab") computeIfReady();
+}
+
 // ─── POINTAGE DU DÉPART / DE LA DESTINATION ────────────────────────────────────
 
 const PICK_UI = {
@@ -260,12 +321,10 @@ const PICK_UI = {
 
 function setupPickButtons() {
     Object.entries(PICK_UI).forEach(([kind, ui]) => {
-        document.getElementById(ui.button)?.addEventListener("click", () => {
+        $(ui.button).addEventListener("click", () => {
             pick.mode === kind ? stopPick() : startPick(kind);
         });
     });
-
-    // Échap annule le pointage en cours
     document.addEventListener("keydown", e => { if (e.key === "Escape" && pick.mode) stopPick(); });
 }
 
@@ -273,8 +332,7 @@ function startPick(kind) {
     if (!graph) { showMapMessage("Les données ne sont pas encore chargées.", 3000); return; }
     pick.mode = kind;
     map.getCanvas().style.cursor = "crosshair";
-    Object.entries(PICK_UI).forEach(([k, ui]) =>
-        document.getElementById(ui.button)?.classList.toggle("active", k === kind));
+    Object.entries(PICK_UI).forEach(([k, ui]) => $(ui.button).classList.toggle("active", k === kind));
     showMapMessage(
         kind === "depart" ? "Clique sur la carte pour placer le point de départ (Échap pour annuler)."
                           : "Clique sur la carte pour placer la destination (Échap pour annuler).",
@@ -285,7 +343,7 @@ function startPick(kind) {
 function stopPick() {
     pick.mode = null;
     map.getCanvas().style.cursor = "";
-    Object.values(PICK_UI).forEach(ui => document.getElementById(ui.button)?.classList.remove("active"));
+    Object.values(PICK_UI).forEach(ui => $(ui.button).classList.remove("active"));
     hideMapMessage();
 }
 
@@ -295,7 +353,7 @@ function handlePick(lngLat) {
 
     if (!snap) {
         showMapMessage(`Aucune route à moins de ${SNAP_MAX_M} m : choisis un point plus proche du réseau.`, 3500);
-        return;                                       // on reste en mode pointage
+        return;
     }
 
     const node = graph.nodes[snap.node];
@@ -303,20 +361,25 @@ function handlePick(lngLat) {
 
     pick.markers[kind]?.remove();
     pick.markers[kind] = new maplibregl.Marker({ color: MARKER_COLORS[kind] })
-        .setLngLat([node.lon, node.lat])              // marqueur posé sur le nœud réellement utilisé
+        .setLngLat([node.lon, node.lat])
         .addTo(map);
 
-    document.getElementById(PICK_UI[kind].input).value = `${node.lat.toFixed(5)}, ${node.lon.toFixed(5)}`;
+    $(PICK_UI[kind].input).value = `${node.lat.toFixed(5)}, ${node.lon.toFixed(5)}`;
 
     stopPick();
-    computeAndShow();
+
+    if (state.mode === "loop") {
+        showMapMessage("Le calcul des boucles n'est pas encore disponible : seul « Départ → Arrivé » est calculé.", 4500);
+    } else {
+        computeIfReady();
+    }
 }
 
-// ─── CALCUL ET AFFICHAGE DES ITINÉRAIRES ───────────────────────────────────────
+// ─── CALCUL DES ITINÉRAIRES ────────────────────────────────────────────────────
 
-function computeAndShow() {
+function computeIfReady() {
     const { depart, arrivee } = pick.nodes;
-    if (depart === null || arrivee === null) return;
+    if (state.mode !== "ab" || depart === null || arrivee === null) return;
 
     if (depart === arrivee) {
         clearRoutes();
@@ -331,47 +394,41 @@ function computeAndShow() {
         return;
     }
 
-    map.getSource("itineraires").setData({
-        type: "FeatureCollection",
-        features: [
-            routeFeature("vegetation", result.vegetation),
-            routeFeature("rapide",     result.fastest)
-        ]
-    });
-
     updateItineraryButtons(result);
-    selectRoute("vegetation");
 
-    const bbox = turf.bbox({ type: "FeatureCollection", features: [
-        routeFeature("a", result.fastest), routeFeature("b", result.vegetation)
-    ]});
-    map.fitBounds([[bbox[0], bbox[1]], [bbox[2], bbox[3]]], { padding: 70, duration: 800 });
-}
-
-function routeFeature(type, route) {
-    return {
-        type: "Feature",
-        properties: { type, length: Math.round(route.length), score: +route.score.toFixed(3) },
-        geometry: { type: "LineString", coordinates: route.coords }
-    };
+    if (state.selected) {
+        selectType(state.selected);                  // trajet modifié : on rejoue le type déjà choisi
+    } else {
+        fitToRoutes([result.fastest, result.vegetation]);
+    }
 }
 
 function clearRoutes() {
     result = null;
-    map.getSource("itineraires")?.setData(emptyCollection());
-    ["rapide", "vegetation"].forEach(kind => {
-        const btn = document.getElementById(`btn-itin-${kind}`);
+    state.selected = null;
+    animationId++;                                    // interrompt une animation en cours
+    map.getSource?.("itineraire") && map.getSource("itineraire").setData(emptyCollection());
+
+    $("env-section").hidden = true;
+    $("health-kcal").textContent = "Sélectionnez un itinéraire pour estimer votre dépense.";
+    $("health-pct").textContent = "";
+    $("health-note").textContent = "";
+
+    const idle = state.mode === "loop" ? "Mode boucle : calcul à venir" : "Place le départ et la destination";
+    ["vegetation", "rapide"].forEach(type => {
+        const btn = $(`btn-itin-${type}`);
         btn.disabled = true;
         btn.classList.remove("active");
-        btn.querySelector("small").textContent = "Place le départ et la destination";
+        btn.querySelector("small").textContent = idle;
     });
+    $("btn-itin-eau").classList.remove("active");
 }
 
-// ─── BOUTONS DES ITINÉRAIRES (bas de la carte) ─────────────────────────────────
+// ─── BOUTONS DES ITINÉRAIRES ───────────────────────────────────────────────────
 
 function setupItineraryButtons() {
-    ["rapide", "vegetation"].forEach(kind => {
-        document.getElementById(`btn-itin-${kind}`)?.addEventListener("click", () => selectRoute(kind));
+    document.querySelectorAll(".itin-btn").forEach(btn => {
+        btn.addEventListener("click", () => selectType(btn.dataset.type));
     });
 }
 
@@ -382,89 +439,169 @@ function updateItineraryButtons(res) {
     setButtonInfo("rapide", `${km(res.fastest.length)} · ${pct(res.fastest.score)}`);
 
     if (res.sameRoute) {
-        setButtonInfo("vegetation", "Identique au plus rapide : aucun détour plus vert dans la limite de distance");
+        setButtonInfo("vegetation", "Identique au plus rapide : pas de détour plus vert possible");
     } else {
         const extra = Math.round((res.vegetation.length / res.fastest.length - 1) * 100);
         setButtonInfo("vegetation", `${km(res.vegetation.length)} (+${extra} %) · ${pct(res.vegetation.score)}`);
     }
 }
 
-function setButtonInfo(kind, text) {
-    const btn = document.getElementById(`btn-itin-${kind}`);
+function setButtonInfo(type, text) {
+    const btn = $(`btn-itin-${type}`);
     btn.disabled = false;
     btn.querySelector("small").textContent = text;
 }
 
-// Met l'itinéraire choisi en avant et met à jour la barre de végétation du panneau
-function selectRoute(kind) {
-    if (!result) return;
-    const other = kind === "rapide" ? "vegetation" : "rapide";
+// Affiche le tracé du type choisi (animé), l'environnement, la composition et la dépense
+function selectType(type) {
+    if (!result || !ROUTE_COLORS[type] || $(`btn-itin-${type}`).disabled) return;
 
-    setRouteOpacity(kind,  1);
-    setRouteOpacity(other, 0.35);
+    state.selected = type;
+    document.querySelectorAll(".itin-btn").forEach(b => b.classList.toggle("active", b.dataset.type === type));
 
-    document.getElementById(`btn-itin-${kind}`).classList.add("active");
-    document.getElementById(`btn-itin-${other}`).classList.remove("active");
+    const route = type === "vegetation" ? result.vegetation : result.fastest;
 
-    updateVegetationBar(kind === "rapide" ? result.fastest : result.vegetation);
+    fitToRoutes([route]);
+    animateRoute(route, ROUTE_COLORS[type]);
+    updateEnvironment(type, route);
+    updateHealth(route);
 }
 
-function setRouteOpacity(kind, opacity) {
-    const layers = kind === "vegetation" ? ["itin-vegetation-casing", "itin-vegetation"] : ["itin-rapide"];
-    layers.forEach(id => map.setPaintProperty(id, "line-opacity", opacity));
+// ─── ANIMATION DU TRACÉ (≈ 1 s) ────────────────────────────────────────────────
+
+let animationId = 0;
+
+function animateRoute(route, color) {
+    const id  = ++animationId;
+    const src = map.getSource("itineraire");
+    const full = routeCollection(route.coords, color);
+
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) { src.setData(full); return; }
+
+    const line  = turf.lineString(route.coords);
+    const total = turf.length(line, { units: "meters" });
+    const start = performance.now();
+
+    const frame = now => {
+        if (id !== animationId) return;               // une autre sélection a pris le relais
+        const t    = Math.min(1, (now - start) / ANIMATION_MS);
+        const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+
+        if (t >= 1) { src.setData(full); return; }
+
+        const dist = total * ease;
+        if (dist > 0.5) {
+            const part = turf.lineSliceAlong(line, 0, dist, { units: "meters" });
+            src.setData(routeCollection(part.geometry.coordinates, color));
+        }
+        requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
 }
 
-// Barre verte / blanche : une portion par suite de tronçons de même classe, proportionnelle à la longueur
-function updateVegetationBar(route) {
-    const bar = document.querySelector(".veg-bar");
-    if (!bar) return;
+function routeCollection(coords, color) {
+    if (!coords || coords.length < 2) return emptyCollection();
+    return {
+        type: "FeatureCollection",
+        features: [{ type: "Feature", properties: { color }, geometry: { type: "LineString", coordinates: coords } }]
+    };
+}
+
+function fitToRoutes(routes) {
+    const coords = routes.flatMap(r => r.coords);
+    const bbox = turf.bbox(turf.lineString(coords));
+    // Marge à droite pour que le tracé et les marqueurs ne passent pas sous la légende fixe
+    const w = map.getContainer().clientWidth;
+    const padding = { top: 90, bottom: 70, left: 70, right: Math.min(230, Math.round(w * 0.28)) };
+    map.fitBounds([[bbox[0], bbox[1]], [bbox[2], bbox[3]]], { padding, duration: 800 });
+}
+
+// ─── PANNEAU : ENVIRONNEMENT, COMPOSITION, SANTÉ ───────────────────────────────
+
+function updateEnvironment(type, route) {
+    $("env-section").hidden = false;
+
+    // Barre : végétation → vert / blanc (urbain) ; rapide → tout le trajet en gris ; eau → bleu (pas encore de données)
+    const bar = $("env-bar");
     bar.innerHTML = "";
 
-    const runs = [];
-    route.steps.forEach(s => {
-        const last = runs[runs.length - 1];
-        if (last && last.vege === s.vege) last.length += s.length;
-        else runs.push({ vege: s.vege, length: s.length });
-    });
-
-    runs.forEach(r => {
-        const seg = document.createElement("span");
-        seg.className = r.vege ? "seg-vert" : "seg-blanc";
-        seg.style.flex = String(r.length);
-        bar.appendChild(seg);
-    });
-}
-
-// ─── INTERRUPTEUR BOUCLE / A → B ───────────────────────────────────────────────
-
-function setupModeSwitch() {
-    document.getElementById("mode-itineraire")?.addEventListener("change", e => {
-        if (!e.target.checked) showMapMessage("Le mode boucle n'est pas encore disponible : seul A → B est calculé.", 4000);
-    });
-}
-
-// ─── LÉGENDE ───────────────────────────────────────────────────────────────────
-
-function setupLegend() {
-    document.querySelectorAll("#legend input[type=checkbox]").forEach(box => {
-        box.addEventListener("change", () => {
-            const visibility = box.checked ? "visible" : "none";
-            box.dataset.layers.split(",").forEach(id => {
-                if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", visibility);
-            });
-            syncRoutesCasing();
+    if (type === "rapide") {
+        addBarSegment(bar, "seg-gris", route.length);
+    } else {
+        const runs = [];
+        route.steps.forEach(s => {
+            const last = runs[runs.length - 1];
+            if (last && last.vege === s.vege) last.length += s.length;
+            else runs.push({ vege: s.vege, length: s.length });
         });
+        runs.forEach(r => addBarSegment(bar, r.vege ? "seg-vert" : "seg-blanc", r.length));
+    }
+    $("env-total").textContent = (route.length / 1000).toFixed(1).replace(".", ",") + " km";
+
+    // Composition : végétation / urbain réels ; eau et mix végétation-eau en attente de données (0 %)
+    const veg = Math.round(route.score * 100);
+    renderTreemap({ veg, eau: 0, mix: 0, urbain: 100 - veg });
+}
+
+function addBarSegment(bar, cls, length) {
+    const seg = document.createElement("span");
+    seg.className = cls;
+    seg.style.flex = String(length);
+    bar.appendChild(seg);
+}
+
+// Deux rangées comme sur la maquette : [Végétation | Eau] au-dessus, [Mix | Urbain] en dessous.
+// Les cellules à 0 % sont masquées.
+function renderTreemap(parts) {
+    const el = $("treemap");
+    el.innerHTML = "";
+
+    const rows = [
+        [["Végétation", "veg"], ["Eau", "eau"]],
+        [["Mix végétation / eau", "mix"], ["Urbain", "urbain"]]
+    ];
+
+    rows.forEach(cells => {
+        const sum = cells.reduce((s, [, k]) => s + parts[k], 0);
+        if (sum <= 0) return;
+
+        const row = document.createElement("div");
+        row.className = "tm-row";
+        row.style.flex = String(sum);
+
+        cells.forEach(([label, key]) => {
+            if (parts[key] <= 0) return;
+            const cell = document.createElement("div");
+            cell.className = `tm-cell tm-${key}`;
+            cell.style.flex = String(parts[key]);
+            cell.innerHTML = `<span>${label}</span><strong>${parts[key]} %</strong>`;
+            row.appendChild(cell);
+        });
+        el.appendChild(row);
     });
 }
 
-// Le liseré blanc est partagé par « Routes » et « Chemins » :
-// il reste visible tant qu'au moins l'une des deux cases est cochée.
-function syncRoutesCasing() {
-    const routesOn  = document.querySelector('[data-layers="routes-roads"]').checked;
-    const cheminsOn = document.querySelector('[data-layers="routes-chemins"]').checked;
-    if (map.getLayer("routes-casing")) {
-        map.setLayoutProperty("routes-casing", "visibility", (routesOn || cheminsOn) ? "visible" : "none");
-    }
+function setupWeightInput() {
+    $("poids").addEventListener("input", e => {
+        const w = parseFloat(e.target.value);
+        state.weightKg = Number.isFinite(w) && w > 0 ? w : null;
+        if (state.selected && result) {
+            updateHealth(state.selected === "vegetation" ? result.vegetation : result.fastest);
+        }
+    });
+}
+
+function updateHealth(route) {
+    const km   = route.length / 1000;
+    const kg   = state.weightKg ?? DEFAULT_WEIGHT_KG;
+    const kcal = Math.round(KCAL_PER_KG_PER_KM * kg * km);
+    const pct  = Math.round(kcal / DAILY_KCAL_REF * 100);
+
+    $("health-kcal").textContent = `Kcal dépensées : ${kcal}.`;
+    $("health-pct").textContent  = `Représente ${pct} % de vos dépenses journalières en plus.`;
+    $("health-note").textContent = state.weightKg
+        ? ""
+        : `Calculé pour ${DEFAULT_WEIGHT_KG} kg : renseignez votre poids sur la page d'accueil.`;
 }
 
 // ─── UTILITAIRES ───────────────────────────────────────────────────────────────
@@ -504,7 +641,7 @@ function firstCoordinate(geojson) {
 // Message sur la carte. durationMs > 0 : disparaît tout seul ; info = true : style neutre (non-erreur)
 let messageTimer = null;
 function showMapMessage(text, durationMs = 0, info = false) {
-    const el = document.getElementById("map-message");
+    const el = $("map-message");
     if (!el) return;
     clearTimeout(messageTimer);
     el.textContent = text;
@@ -515,7 +652,7 @@ function showMapMessage(text, durationMs = 0, info = false) {
 
 function hideMapMessage() {
     clearTimeout(messageTimer);
-    const el = document.getElementById("map-message");
+    const el = $("map-message");
     if (el) el.hidden = true;
 }
 
