@@ -86,6 +86,7 @@ document.addEventListener("DOMContentLoaded", () => {
     setupWeightInput();
     setupModeSwitch();
     setupPickButtons();
+    setupAddressSearch();
     setupItineraryButtons();
 });
 
@@ -347,15 +348,29 @@ function stopPick() {
     hideMapMessage();
 }
 
+// Clic sur la carte en mode pointage
 function handlePick(lngLat) {
     const kind = pick.mode;
-    const snap = Routing.snapToNode(graph, lngLat.lng, lngLat.lat, SNAP_MAX_M);
+    const snap = snapOrWarn(lngLat.lng, lngLat.lat);
+    if (!snap) return;                    // on reste en mode pointage
 
+    stopPick();
+    applyPoint(kind, snap, null);
+}
+
+// Accroche un point (clic ou adresse) au réseau routier ; message si le réseau est trop loin
+function snapOrWarn(lon, lat) {
+    if (!graph) { showMapMessage("Les données ne sont pas encore chargées.", 3000); return null; }
+    const snap = Routing.snapToNode(graph, lon, lat, SNAP_MAX_M);
     if (!snap) {
-        showMapMessage(`Aucune route à moins de ${SNAP_MAX_M} m : choisis un point plus proche du réseau.`, 3500);
-        return;
+        showMapMessage(`Aucune route à moins de ${SNAP_MAX_M} m de ce point : il est hors de la zone couverte par les données.`, 4500);
     }
+    return snap;
+}
 
+// Enregistre le point (nœud du graphe), pose le marqueur et lance le calcul si possible.
+// label : texte à afficher dans la barre (adresse) ; null → coordonnées « lat, lon »
+function applyPoint(kind, snap, label) {
     const node = graph.nodes[snap.node];
     pick.nodes[kind] = snap.node;
 
@@ -363,15 +378,161 @@ function handlePick(lngLat) {
     pick.markers[kind] = new maplibregl.Marker({ color: MARKER_COLORS[kind] })
         .setLngLat([node.lon, node.lat])
         .addTo(map);
+    if (kind === "arrivee" && state.mode === "loop") pick.markers[kind].getElement().style.display = "none";
 
-    $(PICK_UI[kind].input).value = `${node.lat.toFixed(5)}, ${node.lon.toFixed(5)}`;
-
-    stopPick();
+    $(PICK_UI[kind].input).value = label || `${node.lat.toFixed(5)}, ${node.lon.toFixed(5)}`;
 
     if (state.mode === "loop") {
         showMapMessage("Le calcul des boucles n'est pas encore disponible : seul « Départ → Arrivé » est calculé.", 4500);
     } else {
         computeIfReady();
+    }
+}
+
+// ─── RECHERCHE D'ADRESSE (API Géoplateforme / BAN, voir geocoding.js) ──────────
+// Tape une adresse → suggestions → clic ou Entrée → lat/lon → même chemin qu'un pointage sur la carte.
+// On peut aussi taper directement des coordonnées « 48.57610, 7.75320 ».
+
+const SEARCH_DEBOUNCE_MS = 300;
+
+function setupAddressSearch() {
+    Object.keys(PICK_UI).forEach(kind => attachAddressSearch(kind));
+}
+
+function attachAddressSearch(kind) {
+    const input = $(PICK_UI[kind].input);
+    const list  = $(`suggestions-${kind}`);
+
+    let suggestions = [];
+    let active  = -1;
+    let timer   = null;
+    let abortCtl = null;
+    let requestId = 0;
+
+    const close = () => {
+        list.hidden = true;
+        list.innerHTML = "";
+        suggestions = [];
+        active = -1;
+        input.setAttribute("aria-expanded", "false");
+        input.removeAttribute("aria-activedescendant");
+    };
+
+    const renderStatus = text => {
+        list.innerHTML = "";
+        const li = document.createElement("li");
+        li.className = "status";
+        li.textContent = text;
+        list.appendChild(li);
+        list.hidden = false;
+        input.setAttribute("aria-expanded", "true");
+    };
+
+    const render = () => {
+        list.innerHTML = "";
+        suggestions.forEach((s, i) => {
+            const li = document.createElement("li");
+            li.id = `sugg-${kind}-${i}`;
+            li.setAttribute("role", "option");
+            li.textContent = s.label;
+            if (s.context) {
+                const small = document.createElement("small");
+                small.textContent = s.context;
+                li.appendChild(small);
+            }
+            // mousedown (et non click) : se déclenche avant le blur du champ, qui fermerait la liste
+            li.addEventListener("mousedown", e => { e.preventDefault(); choose(i); });
+            list.appendChild(li);
+        });
+        list.hidden = false;
+        input.setAttribute("aria-expanded", "true");
+        setActive(-1);
+    };
+
+    const setActive = i => {
+        active = i;
+        [...list.children].forEach((li, j) => li.classList.toggle("active", j === i));
+        if (i >= 0) {
+            input.setAttribute("aria-activedescendant", `sugg-${kind}-${i}`);
+            list.children[i].scrollIntoView({ block: "nearest" });
+        } else {
+            input.removeAttribute("aria-activedescendant");
+        }
+    };
+
+    const choose = i => {
+        const s = suggestions[i];
+        if (!s) return;
+        close();
+        usePoint(kind, s.lon, s.lat, s.label);
+    };
+
+    const runSearch = async () => {
+        const text = input.value;
+        const myId = ++requestId;
+        abortCtl?.abort();
+        abortCtl = new AbortController();
+
+        if (text.trim().length < Geocoding.MIN_CHARS || Geocoding.parseCoordinates(text)) { close(); return; }
+
+        renderStatus("Recherche…");
+        try {
+            const c = map.getCenter();
+            const results = await Geocoding.search(text, {
+                limit: 5, bias: { lat: c.lat, lon: c.lng }, signal: abortCtl.signal
+            });
+            if (myId !== requestId) return;       // une saisie plus récente a pris le relais
+            if (!results.length) { renderStatus("Aucune adresse trouvée"); suggestions = []; return; }
+            suggestions = results;
+            render();
+        } catch (err) {
+            if (err.name === "AbortError" || myId !== requestId) return;
+            console.warn("Géocodage indisponible :", err);
+            renderStatus("Service d'adresses indisponible");
+        }
+    };
+
+    input.addEventListener("input", () => {
+        clearTimeout(timer);
+        timer = setTimeout(runSearch, SEARCH_DEBOUNCE_MS);
+    });
+
+    input.addEventListener("keydown", async e => {
+        if (e.key === "ArrowDown" && suggestions.length) {
+            e.preventDefault(); setActive((active + 1) % suggestions.length);
+        } else if (e.key === "ArrowUp" && suggestions.length) {
+            e.preventDefault(); setActive((active - 1 + suggestions.length) % suggestions.length);
+        } else if (e.key === "Escape") {
+            close();
+        } else if (e.key === "Enter") {
+            e.preventDefault();
+            clearTimeout(timer);
+
+            const coords = Geocoding.parseCoordinates(input.value);
+            if (coords) { close(); usePoint(kind, coords.lon, coords.lat, null); return; }
+
+            if (active >= 0) { choose(active); return; }
+            if (!suggestions.length) await runSearch();   // Entrée avant la fin du délai : on lance tout de suite
+            if (suggestions.length) choose(0);            // sinon : première suggestion
+        }
+    });
+
+    input.addEventListener("blur", () => setTimeout(close, 120));
+    input.addEventListener("focus", () => { if (pick.mode) stopPick(); });
+}
+
+// Point obtenu par une adresse ou des coordonnées saisies
+function usePoint(kind, lon, lat, label) {
+    if (pick.mode) stopPick();
+    const snap = snapOrWarn(lon, lat);
+    if (!snap) return;
+
+    applyPoint(kind, snap, label);
+
+    // Pas encore de trajet calculé : on centre la carte sur le point choisi
+    if (!result) {
+        const node = graph.nodes[snap.node];
+        map.flyTo({ center: [node.lon, node.lat], zoom: Math.max(map.getZoom(), 15), duration: 900 });
     }
 }
 
