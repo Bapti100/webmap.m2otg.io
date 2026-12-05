@@ -80,7 +80,12 @@
             <div class="encart-block">
               <label class="panel-title" for="adresse-depart">Point de départ</label>
               <div class="search-row">
-                <input type="text" id="adresse-depart" class="search-input" placeholder="Choisissez un point de départ">
+                <div class="search-field">
+                  <input type="text" id="adresse-depart" class="search-input" placeholder="Choisissez un point de départ"
+                         autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list"
+                         aria-expanded="false" aria-controls="suggestions-depart">
+                  <ul class="suggestions" id="suggestions-depart" role="listbox" hidden></ul>
+                </div>
                 <button type="button" class="pick-btn" id="btn-pick-depart" title="Choisir sur la carte" aria-label="Choisir le départ sur la carte">
                   <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 2a7 7 0 0 0-7 7c0 5.25 7 13 7 13s7-7.75 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/></svg>
                 </button>
@@ -90,7 +95,12 @@
             <div class="encart-block ab-only">
               <label class="panel-title" for="adresse-arrivee">Destination</label>
               <div class="search-row">
-                <input type="text" id="adresse-arrivee" class="search-input" placeholder="Choisissez une destination">
+                <div class="search-field">
+                  <input type="text" id="adresse-arrivee" class="search-input" placeholder="Choisissez une destination"
+                         autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list"
+                         aria-expanded="false" aria-controls="suggestions-arrivee">
+                  <ul class="suggestions" id="suggestions-arrivee" role="listbox" hidden></ul>
+                </div>
                 <button type="button" class="pick-btn" id="btn-pick-arrivee" title="Choisir sur la carte" aria-label="Choisir la destination sur la carte">
                   <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 2a7 7 0 0 0-7 7c0 5.25 7 13 7 13s7-7.75 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/></svg>
                 </button>
@@ -175,6 +185,7 @@
       <ul class="sources">
         <li><strong>Routes :</strong> BD TOPO (IGN), découpées à chaque intersection.</li>
         <li><strong>Végétation :</strong> données issues d'images satellitaires.</li>
+        <li><strong>Adresses :</strong> API de géocodage de la Géoplateforme (IGN), Base Adresse Nationale.</li>
         <li><strong>Part de végétation d'un tronçon :</strong> surface de végétation dans un buffer de 10 m autour du tronçon, divisée par la surface du buffer.</li>
       </ul>
       <p class="muted" id="data-stats">Données en cours de chargement…</p>
@@ -186,6 +197,7 @@
   <script src="https://unpkg.com/maplibre-gl@2.1.9/dist/maplibre-gl.js"></script>
   <script src="https://unpkg.com/@turf/turf@6/turf.min.js"></script>
   <script src="routing.js"></script>
+  <script src="geocoding.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
