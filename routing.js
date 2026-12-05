@@ -1,0 +1,269 @@
+/* =============================================================================
+   routing.js : graphe de tronçons + calcul des 2 itinéraires A → B
+
+   Entrée : troncons_classes.geojson (export du Colab), avec par tronçon
+            longueur_m, aire, surface_vege, part_vege, classe.
+
+   1) Itinéraire « le plus rapide » = plus court chemin en distance (Dijkstra).
+   2) Itinéraire « végétation » = chemin qui maximise
+            Σ surface_vege / Σ aire
+      parmi les chemins dont la longueur ≤ plus court × (1 + tolérance).
+      Tolérance dégressive : < 2 km : 50 %, 2–5 km : 30 %, 5–10 km : 20 %, ≥ 10 km : 10 %.
+
+   Pourquoi pas « tous les chemins possibles » ? Leur nombre explose
+   (exponentiel avec le nombre d'intersections). Le problème « maximiser la végétation
+   sous une contrainte de longueur » est un plus-court-chemin sous contrainte (NP-difficile).
+   On le résout par relaxation de Lagrange : on cherche le plus court chemin pour un coût
+        coût(tronçon) = longueur × (1 + μ × (1 − part_vege))
+   et on augmente μ (le chemin devient plus vert, donc plus long) jusqu'à atteindre la
+   limite de distance (dichotomie). On garde, parmi tous les chemins trouvés dans la limite,
+   celui qui a le meilleur score de végétation. C'est une heuristique : très bonne en
+   pratique, mais pas une preuve d'optimalité absolue.
+============================================================================= */
+
+(function (root) {
+    "use strict";
+
+    const SEUIL_VEGE = 0.20;           // même seuil que le Colab (classe « vege »)
+    const AIRE_PAR_METRE = 20;         // repli si « aire » manque : buffer 10 m de chaque côté
+
+    // ─── Tolérance dégressive ──────────────────────────────────────────────────
+    function tolerance(lengthM) {
+        if (lengthM < 2000)  return 0.50;
+        if (lengthM < 5000)  return 0.30;
+        if (lengthM < 10000) return 0.20;
+        return 0.10;
+    }
+
+    // ─── Tas binaire (file de priorité) ────────────────────────────────────────
+    class MinHeap {
+        constructor() { this.a = []; }
+        get size() { return this.a.length; }
+        push(key, val) {
+            const a = this.a;
+            a.push([key, val]);
+            let i = a.length - 1;
+            while (i > 0) {
+                const p = (i - 1) >> 1;
+                if (a[p][0] <= a[i][0]) break;
+                [a[p], a[i]] = [a[i], a[p]];
+                i = p;
+            }
+        }
+        pop() {
+            const a = this.a;
+            const top = a[0];
+            const last = a.pop();
+            if (a.length) {
+                a[0] = last;
+                let i = 0;
+                for (;;) {
+                    const l = 2 * i + 1, r = l + 1;
+                    let m = i;
+                    if (l < a.length && a[l][0] < a[m][0]) m = l;
+                    if (r < a.length && a[r][0] < a[m][0]) m = r;
+                    if (m === i) break;
+                    [a[m], a[i]] = [a[i], a[m]];
+                    i = m;
+                }
+            }
+            return top;
+        }
+    }
+
+    // ─── Construction du graphe ────────────────────────────────────────────────
+    // Les extrémités de tronçons issues du noding du Colab sont identiques d'un tronçon
+    // à l'autre ; on arrondit à 6 décimales (~0,1 m) par sécurité.
+    function nodeKey(c) { return c[0].toFixed(6) + "," + c[1].toFixed(6); }
+
+    function polylineLengthM(coords) {
+        let total = 0;
+        for (let i = 1; i < coords.length; i++) {
+            const [lon1, lat1] = coords[i - 1], [lon2, lat2] = coords[i];
+            const dx = (lon2 - lon1) * 111320 * Math.cos(((lat1 + lat2) / 2) * Math.PI / 180);
+            const dy = (lat2 - lat1) * 111320;
+            total += Math.hypot(dx, dy);
+        }
+        return total;
+    }
+
+    /**
+     * options.excludedNatures      : valeurs de « nature » à exclure (ex. autoroutes)
+     * options.excludedAccesPieton  : valeurs de « acces_pieton » à exclure
+     * Les valeurs exactes dépendent de votre extraction BD TOPO : à ajuster.
+     * Le sens de circulation est ignoré (on marche dans les deux sens).
+     */
+    function buildGraph(geojson, options = {}) {
+        const excludedNatures = (options.excludedNatures || []).map(s => s.toLowerCase());
+        const excludedAcces   = (options.excludedAccesPieton || []).map(s => s.toLowerCase());
+
+        const nodes = [];            // { lon, lat, adj: [edgeId], comp }
+        const index = new Map();
+        const edges = [];
+        let skipped = 0;
+
+        const getNode = c => {
+            const k = nodeKey(c);
+            let id = index.get(k);
+            if (id === undefined) {
+                id = nodes.length;
+                nodes.push({ lon: c[0], lat: c[1], adj: [], comp: -1 });
+                index.set(k, id);
+            }
+            return id;
+        };
+
+        for (const f of geojson.features || []) {
+            const g = f.geometry;
+            const p = f.properties || {};
+            if (!g || g.type !== "LineString" || g.coordinates.length < 2) { skipped++; continue; }
+            if (p.nature && excludedNatures.includes(String(p.nature).toLowerCase())) { skipped++; continue; }
+            if (p.acces_pieton && excludedAcces.includes(String(p.acces_pieton).toLowerCase())) { skipped++; continue; }
+
+            const coords = g.coordinates.map(c => [c[0], c[1]]);
+            const u = getNode(coords[0]);
+            const v = getNode(coords[coords.length - 1]);
+
+            const length  = p.longueur_m > 0 ? +p.longueur_m : polylineLengthM(coords);
+            const aire    = p.aire > 0 ? +p.aire : length * AIRE_PAR_METRE;
+            let   part    = Number.isFinite(p.part_vege) ? +p.part_vege
+                          : (Number.isFinite(p.surface_vege) ? p.surface_vege / aire : 0);
+            part = Math.min(1, Math.max(0, part));
+            const surface = Number.isFinite(p.surface_vege) ? +p.surface_vege : part * aire;
+            const vege    = p.classe ? p.classe === "vege" : part >= SEUIL_VEGE;
+
+            const id = edges.length;
+            edges.push({ id, u, v, length, aire, surface, part, vege, coords, props: p });
+            nodes[u].adj.push(id);
+            if (v !== u) nodes[v].adj.push(id);
+        }
+
+        // Composantes connexes (BFS) : permet de ne « snapper » que sur le réseau principal
+        let nComp = 0;
+        const sizes = [];
+        for (let s = 0; s < nodes.length; s++) {
+            if (nodes[s].comp !== -1) continue;
+            let size = 0;
+            const stack = [s];
+            nodes[s].comp = nComp;
+            while (stack.length) {
+                const u = stack.pop();
+                size++;
+                for (const eid of nodes[u].adj) {
+                    const e = edges[eid];
+                    const w = e.u === u ? e.v : e.u;
+                    if (nodes[w].comp === -1) { nodes[w].comp = nComp; stack.push(w); }
+                }
+            }
+            sizes.push(size);
+            nComp++;
+        }
+        const mainComp = sizes.length ? sizes.indexOf(Math.max(...sizes)) : -1;
+
+        return { nodes, edges, skipped, nComponents: nComp, mainComp };
+    }
+
+    // ─── Accrochage d'un clic au nœud le plus proche (réseau principal) ────────
+    function snapToNode(graph, lon, lat, maxM = 500) {
+        const cos = Math.cos(lat * Math.PI / 180);
+        let best = -1, bestD = Infinity;
+        for (let i = 0; i < graph.nodes.length; i++) {
+            const n = graph.nodes[i];
+            if (n.comp !== graph.mainComp) continue;
+            const d = Math.hypot((n.lon - lon) * 111320 * cos, (n.lat - lat) * 111320);
+            if (d < bestD) { bestD = d; best = i; }
+        }
+        return best >= 0 && bestD <= maxM ? { node: best, dist: bestD } : null;
+    }
+
+    // ─── Dijkstra avec coût paramétré par μ ────────────────────────────────────
+    const edgeCost = (e, mu) => e.length * (1 + mu * (1 - e.part));
+
+    function makeRoute(graph, src, edgeIds) {
+        let cur = src, length = 0, aire = 0, surface = 0;
+        const coords = [], steps = [];
+        for (const id of edgeIds) {
+            const e = graph.edges[id];
+            const forward = e.u === cur;
+            const c = forward ? e.coords : e.coords.slice().reverse();
+            for (let i = coords.length ? 1 : 0; i < c.length; i++) coords.push(c[i]);
+            cur = forward ? e.v : e.u;
+            length += e.length; aire += e.aire; surface += e.surface;
+            steps.push({ id, length: e.length, vege: e.vege });
+        }
+        return {
+            steps, coords, length, aire, surface,
+            score: aire > 0 ? surface / aire : 0,      // Σ surface_vege / Σ aire
+            key: edgeIds.join("-")
+        };
+    }
+
+    function dijkstra(graph, src, dst, mu) {
+        const n = graph.nodes.length;
+        const dist = new Float64Array(n).fill(Infinity);
+        const prevEdge = new Int32Array(n).fill(-1);
+        const prevNode = new Int32Array(n).fill(-1);
+        const heap = new MinHeap();
+        dist[src] = 0;
+        heap.push(0, src);
+
+        while (heap.size) {
+            const [d, u] = heap.pop();
+            if (d > dist[u]) continue;
+            if (u === dst) break;
+            for (const eid of graph.nodes[u].adj) {
+                const e = graph.edges[eid];
+                const v = e.u === u ? e.v : e.u;
+                const nd = d + edgeCost(e, mu);
+                if (nd < dist[v]) {
+                    dist[v] = nd; prevEdge[v] = eid; prevNode[v] = u;
+                    heap.push(nd, v);
+                }
+            }
+        }
+        if (!isFinite(dist[dst])) return null;
+
+        const ids = [];
+        for (let v = dst; v !== src; v = prevNode[v]) ids.push(prevEdge[v]);
+        ids.reverse();
+        return makeRoute(graph, src, ids);
+    }
+
+    // ─── Les 2 itinéraires ─────────────────────────────────────────────────────
+    function computeRoutes(graph, src, dst) {
+        const fastest = dijkstra(graph, src, dst, 0);
+        if (!fastest) return null;
+
+        const tol    = tolerance(fastest.length);
+        const budget = fastest.length * (1 + tol);   // borne basse inutile : le plus court est le minimum
+        const candidates = [fastest];
+
+        // Phase 1 : on monte μ jusqu'à dépasser le budget
+        let lo = 0, hi = null;
+        for (const mu of [0.1, 0.25, 0.5, 1, 2, 4, 8, 16, 32, 64, 128]) {
+            const r = dijkstra(graph, src, dst, mu);
+            if (r.length <= budget) { candidates.push(r); lo = mu; }
+            else { hi = mu; break; }
+        }
+        // Phase 2 : dichotomie entre le dernier μ valide et le premier μ trop long
+        if (hi !== null) {
+            for (let i = 0; i < 14; i++) {
+                const mid = (lo + hi) / 2;
+                const r = dijkstra(graph, src, dst, mid);
+                if (r.length <= budget) { candidates.push(r); lo = mid; }
+                else hi = mid;
+            }
+        }
+
+        // Meilleur score de végétation ; à score égal, le plus court
+        const vegetation = candidates.reduce((best, r) =>
+            (r.score > best.score + 1e-12 || (Math.abs(r.score - best.score) <= 1e-12 && r.length < best.length)) ? r : best);
+
+        return { fastest, vegetation, tolerance: tol, budget, sameRoute: fastest.key === vegetation.key };
+    }
+
+    const api = { buildGraph, snapToNode, computeRoutes, dijkstra, tolerance, SEUIL_VEGE };
+    if (typeof module !== "undefined" && module.exports) module.exports = api;
+    else root.Routing = api;
+
+})(typeof window !== "undefined" ? window : globalThis);

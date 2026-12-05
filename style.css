@@ -227,7 +227,8 @@ h4 {
     cursor: pointer;
     transition: background 0.15s, color 0.15s;
 }
-.pick-btn:hover { background: var(--blue); color: var(--white); }
+.pick-btn:hover,
+.pick-btn.active { background: var(--blue); color: var(--white); }
 
 /* ─── Barre de végétation ─── */
 .veg-bar {
@@ -317,6 +318,11 @@ h4 {
     border-radius: var(--border-radius);
     text-align: center;
 }
+.map-message.info {
+    color: var(--blue-dark);
+    background: #e8efff;
+    border-color: #b9ccff;
+}
 .map-message[hidden] { display: none; }
 
 /* ─── Légende ─── */
@@ -365,7 +371,9 @@ h4 {
 }
 .itin-btn {
     flex: 1;
-    height: 40px;
+    min-height: 52px;
+    padding: 6px 10px;
+    line-height: 1.25;
     font-family: 'Poppins', sans-serif;
     font-size: 0.8rem;
     font-weight: 600;
@@ -373,12 +381,19 @@ h4 {
     border: 2px solid transparent;
     border-radius: var(--border-radius);
     cursor: pointer;
-    transition: filter 0.15s;
+    transition: filter 0.15s, box-shadow 0.15s;
 }
-.itin-btn:hover { filter: brightness(1.1); }
-.itin-vegetation { background: var(--green); }
-.itin-eau        { background: var(--water); }
-.itin-pollution  { background: var(--grey-itin); }
+.itin-btn small {
+    display: block;
+    font-size: 0.68rem;
+    font-weight: 400;
+    opacity: 0.95;
+}
+.itin-btn:hover:not(:disabled) { filter: brightness(1.1); }
+.itin-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.itin-btn.active { box-shadow: 0 0 0 3px var(--white), 0 0 0 5px var(--primary-color); }
+.itin-rapide     { background: #ff7a00; }
+.itin-vegetation { background: var(--green-dark); }
 
 /* =============================================
    PIED DE PAGE

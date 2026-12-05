@@ -41,7 +41,7 @@
         <div class="panel-block">
           <span class="panel-label">Type d'itinéraire</span>
           <label class="switch">
-            <input type="checkbox" id="mode-itineraire">
+            <input type="checkbox" id="mode-itineraire" checked>
             <span class="switch-track">
               <span class="switch-opt switch-opt-left">Boucle</span>
               <span class="switch-opt switch-opt-right">A → B</span>
@@ -55,7 +55,7 @@
           <label class="panel-label" for="adresse-depart">Point de départ</label>
           <div class="search-row">
             <input type="text" id="adresse-depart" class="search-input" placeholder="Choisissez un point de départ">
-            <button type="button" class="pick-btn" title="Choisir sur la carte" aria-label="Choisir le départ sur la carte">
+            <button type="button" class="pick-btn" id="btn-pick-depart" title="Choisir sur la carte" aria-label="Choisir le départ sur la carte">
               <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
                 <path fill="currentColor" d="M12 2a7 7 0 0 0-7 7c0 5.25 7 13 7 13s7-7.75 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/>
               </svg>
@@ -68,7 +68,7 @@
           <label class="panel-label" for="adresse-arrivee">Destination</label>
           <div class="search-row">
             <input type="text" id="adresse-arrivee" class="search-input" placeholder="Choisissez une destination">
-            <button type="button" class="pick-btn" title="Choisir sur la carte" aria-label="Choisir la destination sur la carte">
+            <button type="button" class="pick-btn" id="btn-pick-arrivee" title="Choisir sur la carte" aria-label="Choisir la destination sur la carte">
               <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
                 <path fill="currentColor" d="M12 2a7 7 0 0 0-7 7c0 5.25 7 13 7 13s7-7.75 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/>
               </svg>
@@ -128,11 +128,14 @@
           </div>
         </div>
 
-        <!-- Les 3 itinéraires proposés par l'algorithme (visuel uniquement) -->
+        <!-- Les 2 itinéraires proposés par l'algorithme -->
         <div class="itineraires-bar">
-          <button type="button" class="itin-btn itin-vegetation">Itinéraire végétation</button>
-          <button type="button" class="itin-btn itin-eau">Itinéraire eau</button>
-          <button type="button" class="itin-btn itin-pollution">Itinéraire sans pollution</button>
+          <button type="button" class="itin-btn itin-rapide" id="btn-itin-rapide" disabled>
+            Itinéraire le plus rapide<small>Place le départ et la destination</small>
+          </button>
+          <button type="button" class="itin-btn itin-vegetation" id="btn-itin-vegetation" disabled>
+            Itinéraire végétation<small>Place le départ et la destination</small>
+          </button>
         </div>
       </section>
     </div>
@@ -144,6 +147,7 @@
 
   <script src="https://unpkg.com/maplibre-gl@2.1.9/dist/maplibre-gl.js"></script>
   <script src="https://unpkg.com/@turf/turf@6/turf.min.js"></script>
+  <script src="routing.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
