@@ -238,8 +238,9 @@ button { font-family: inherit; }
 }
 
 .search-row { display: flex; gap: 6px; align-items: center; }
+.search-field { position: relative; flex: 1; min-width: 0; }
 .search-input {
-    flex: 1;
+    width: 100%;
     min-width: 0;
     height: 34px;
     padding: 0 12px;
@@ -253,6 +254,35 @@ button { font-family: inherit; }
 }
 .search-input::placeholder { color: rgba(255, 255, 255, 0.88); }
 .search-input:focus { background: var(--blue-dark); border-color: var(--blue-dark); }
+
+/* ─── Suggestions d'adresses ─── */
+.suggestions {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    z-index: 30;
+    margin-top: 4px;
+    max-height: 260px;
+    overflow-y: auto;
+    list-style: none;
+    background: #fff;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+}
+.suggestions[hidden] { display: none; }
+.suggestions li {
+    padding: 7px 12px;
+    font-size: 0.76rem;
+    line-height: 1.3;
+    color: var(--ink);
+    cursor: pointer;
+}
+.suggestions li small { display: block; color: var(--muted); font-size: 0.68rem; }
+.suggestions li[role="option"]:hover,
+.suggestions li.active { background: #e8f1fc; }
+.suggestions li.status { color: var(--muted); cursor: default; font-style: italic; }
 
 .pick-btn {
     flex: 0 0 34px;
