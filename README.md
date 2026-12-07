@@ -176,7 +176,7 @@ C'est une heuristique : elle donne en pratique de très bons résultats, mais ne
 
 ---
 
-## 6. Crédits
+## 6. Crédits des données
 
 Routes : BD TOPO © IGN. Adresses : Base Adresse Nationale / Géoplateforme IGN. Fond de carte : © contributeurs OpenStreetMap.
 Bibliothèques : MapLibre GL JS, Turf.js.
@@ -186,7 +186,9 @@ Bibliothèques : MapLibre GL JS, Turf.js.
 ## Auteur
 
 **Baptiste Fantou** - Master 2 OTG, Université de Strasbourg (2027)
+
 **Sven MEYER** - Master 2 OTG, Université de Strasbourg (2027)
+
 **Guillaume CICHON** - Master 2 OTG, Université de Strasbourg (2027)
 
 ---
@@ -206,5 +208,7 @@ réutilisation, merci de contacter les auteurs.
 ---
 
 **© 2027 - Baptiste Fantou**
+
 **© 2027 - Sven MEYER**
+
 **© 2027 - Guillaume CICHON**
