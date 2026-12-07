@@ -1,0 +1,116 @@
+/* =============================================
+   story.css : intro + scrollytelling (à charger APRÈS style.css)
+============================================= */
+*, *::before, *::after { box-sizing: border-box; }
+html { height: auto; scroll-behavior: smooth; }
+body { height: auto; overflow: visible; }
+
+/* ─── Page 1 : intro plein écran ─── */
+.hero {
+    min-height: 100vh; min-height: 100dvh;
+    display: flex; align-items: center; justify-content: center;
+    padding: 40px 20px; text-align: center;
+    background:
+        radial-gradient(900px 500px at 15% 10%, #e3f2dc 0%, transparent 60%),
+        radial-gradient(800px 500px at 90% 90%, #dcebf9 0%, transparent 60%),
+        var(--bg);
+}
+.hero-inner { width: min(820px, 100%); display: flex; flex-direction: column; align-items: center; gap: 22px; }
+.hero .site-title { font-size: clamp(1.6rem, 4vw, 2.8rem); letter-spacing: -0.01em; }
+.hero-list-title { font-weight: 600; color: var(--ink); margin-bottom: -10px; }
+.hero-routes { list-style: none; display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+.hero-routes li { padding: 8px 18px; border-radius: 999px; font-size: 0.9rem; font-weight: 600; }
+.hr-rapide { background: var(--rap-light); color: var(--rap-text); }
+.hr-veg    { background: var(--veg-light); color: var(--veg-text); }
+.hr-eau    { background: var(--eau-light); color: var(--eau-text); }
+.hr-air    { background: #f3e6c9; color: #7a5a14; }
+.hero .btn-blue { padding: 12px 34px; font-size: 1rem; }
+.scroll-hint { font-size: 0.82rem; color: var(--muted); text-decoration: none; }
+.scroll-hint:hover { color: var(--blue); }
+
+/* ─── Pages 2 à 5 : texte à gauche, extrait collant à droite ─── */
+.story {
+    display: grid;
+    grid-template-columns: minmax(300px, 40%) 1fr;
+    gap: 40px;
+    padding: 0 4vw;
+    background: var(--bg-soft);
+}
+.step {
+    min-height: 85vh;
+    display: flex; flex-direction: column; justify-content: center; gap: 12px;
+    opacity: 0.25; transition: opacity 0.4s;
+}
+.step:first-child { margin-top: 10vh; }
+.step.on { opacity: 1; }
+.kicker { font-size: 0.74rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--blue); }
+.step h2 { font-size: clamp(1.5rem, 2.6vw, 2.3rem); line-height: 1.15; color: var(--ink); }
+.step p { font-size: 1.02rem; max-width: 34ch; }
+.step-end { min-height: 50vh; display: flex; align-items: center; }
+.step-end .btn-blue { text-decoration: none; display: inline-block; padding: 12px 30px; }
+
+.stage {
+    position: sticky; top: 0;
+    height: 100vh; height: 100dvh;
+    display: flex; flex-direction: column; justify-content: center; gap: 12px;
+}
+.badge {
+    align-self: flex-start; padding: 4px 12px; font-size: 0.74rem; font-weight: 600;
+    color: #fff; background: var(--ink); border-radius: 999px;
+}
+.viewport {
+    position: relative; width: 100%; aspect-ratio: 1200 / 640;
+    overflow: hidden; background: #fff;
+    border: 2px solid var(--ink); border-radius: 14px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.18);
+}
+.world {
+    position: absolute; left: 0; top: 0; width: 1200px; height: 640px;
+    transform-origin: 0 0;
+    transition: transform 0.9s cubic-bezier(0.65, 0, 0.35, 1);
+}
+.frame {
+    position: absolute; z-index: 20; pointer-events: none; opacity: 0;
+    border: 3px solid var(--blue); border-radius: 12px;
+    box-shadow: 0 0 0 3000px rgba(10, 20, 40, 0.5);
+    transition: all 0.9s cubic-bezier(0.65, 0, 0.35, 1);
+}
+
+/* ─── Copie statique de la page calculateur ─── */
+.mock { position: relative; width: 1200px; height: 640px; pointer-events: none; user-select: none; background: #fff; border-top: 0; }
+.mock .panel { gap: 10px; padding: 12px; overflow: hidden; }
+.mock .calc-title { padding: 10px 20px; font-size: 1rem; }
+.mock .treemap { height: 80px; }
+.mock .env-section { padding-top: 10px; gap: 10px; }
+.mock .health { margin-top: auto; }
+.mock .itin-btn { opacity: 0.55; }
+.mock.is-routes .itin-btn { opacity: 1; }
+.mock .map-wrapper { overflow: hidden; }
+.map-img { position: absolute; inset: 0; background: url("carte.jpg") center / cover; }
+.routes { position: absolute; inset: 0; width: 100%; height: 100%; display: none; }
+.mock.is-routes .routes { display: block; }
+.route { fill: none; stroke-width: 4; stroke-linecap: round; vector-effect: non-scaling-stroke; transition: opacity 0.4s; }
+.r-veg { stroke: #3a9d2e; } .r-eau { stroke: #2f80d8; } .r-rap { stroke: #6e6e6e; }
+.mock[data-act="vegetation"] .r-eau, .mock[data-act="vegetation"] .r-rap,
+.mock[data-act="eau"] .r-veg, .mock[data-act="eau"] .r-rap,
+.mock[data-act="rapide"] .r-veg, .mock[data-act="rapide"] .r-eau { opacity: 0.2; }
+.pin {
+    position: absolute; width: 20px; height: 20px; border-radius: 50% 50% 50% 0;
+    background: var(--blue); border: 3px solid #fff; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
+    transform: translate(-50%, -100%) rotate(-45deg); display: none;
+}
+.pin-a { left: 22%; top: 66.7%; } .pin-b { left: 78%; top: 30%; background: #d32f2f; }
+.mock[data-pins="1"] .pin-a, .mock[data-pins="2"] .pin-a, .mock[data-pins="2"] .pin-b { display: block; }
+.mock[data-mode="loop"] .pin-a { left: 45%; top: 55%; }
+
+/* ─── Mobile ─── */
+@media (max-width: 900px) {
+    .story { display: block; padding: 0 16px; }
+    .stage { position: sticky; top: 0; height: auto; z-index: 5; padding: 8px 0; background: var(--bg-soft); }
+    .step { min-height: 60vh; }
+    .step p { max-width: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .world, .frame { transition: none; }
+    html { scroll-behavior: auto; }
+}
