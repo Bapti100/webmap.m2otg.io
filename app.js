@@ -29,7 +29,7 @@ const ROUTE_COLORS = { vegetation: "#3a9d2e", eau: "#2f80d8", rapide: "#6e6e6e" 
 const ANIMATION_MS = 1000;           // durée d'apparition du tracé
 
 // Estimation de la dépense énergétique (marche) : valeurs indicatives
-const KCAL_PER_KG_PER_KM = 0.5;      // ≈ 0,5 kcal par kg et par km parcouru à pied
+const KCAL_PER_KG_PER_KM = 0.75;     // ≈ 0,75 kcal par kg et par km à pied (voir README, partie 3.6)
 const DAILY_KCAL_REF     = 2000;     // dépense journalière de référence (sans âge / taille / sexe)
 const DEFAULT_WEIGHT_KG  = 70;
 
