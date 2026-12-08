@@ -21,10 +21,10 @@ const GRAPH_OPTIONS = {
     excludedAccesPieton: ["Interdit"]
 };
 
-const MARKER_COLORS = { depart: "#2fb344", arrivee: "#e4003a" };
+const MARKER_COLORS = { depart: "#344D40", arrivee: "#292D2A" };
 
 // Couleur du tracé selon le type d'itinéraire choisi (même teinte que les boutons)
-const ROUTE_COLORS = { vegetation: "#3a9d2e", eau: "#2f80d8", rapide: "#6e6e6e" };
+const ROUTE_COLORS = { vegetation: "#4E6B57", eau: "#44797F", rapide: "#5b5f5a" };
 
 const ANIMATION_MS = 1000;           // durée d'apparition du tracé
 
@@ -68,7 +68,7 @@ document.addEventListener("DOMContentLoaded", () => {
                     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
                 }
             },
-            layers: [{ id: "osm", type: "raster", source: "osm" }]
+            layers: [{ id: "osm", type: "raster", source: "osm", paint: { "raster-saturation": -0.55, "raster-contrast": -0.1 } }]
         },
         center: DEFAULT_CENTER,
         zoom: DEFAULT_ZOOM,
@@ -179,11 +179,11 @@ async function loadData() {
 function addVegetationLayers() {
     map.addLayer({
         id: "vegetation-fill", type: "fill", source: "vegetation",
-        paint: { "fill-color": "#19A458", "fill-opacity": 0.45 }
+        paint: { "fill-color": "#A8B5A0", "fill-opacity": 0.55 }
     });
     map.addLayer({
         id: "vegetation-outline", type: "line", source: "vegetation",
-        paint: { "line-color": "#036237", "line-width": 0.6, "line-opacity": 0.6 }
+        paint: { "line-color": "#344D40", "line-width": 0.6, "line-opacity": 0.6 }
     });
 }
 
@@ -194,7 +194,7 @@ function addRoutesLayers() {
         id: "routes-casing", type: "line", source: "routes",
         layout: { "line-cap": "round", "line-join": "round" },
         paint: {
-            "line-color": "#ffffff",
+            "line-color": "#F6F5F0",
             "line-width": ["interpolate", ["linear"], ["zoom"], 10, 1.5, 14, 4, 18, 9],
             "line-opacity": 0.8
         }
@@ -204,7 +204,7 @@ function addRoutesLayers() {
         filter: ["!", isChemin],
         layout: { "line-cap": "round", "line-join": "round" },
         paint: {
-            "line-color": "#4a4a4a",
+            "line-color": "#292D2A",
             "line-width": ["interpolate", ["linear"], ["zoom"], 10, 0.6, 14, 2, 18, 5]
         }
     });
@@ -213,7 +213,7 @@ function addRoutesLayers() {
         filter: isChemin,
         layout: { "line-cap": "butt", "line-join": "round" },
         paint: {
-            "line-color": "#8B5A2B",
+            "line-color": "#9A8C6E",
             "line-width": ["interpolate", ["linear"], ["zoom"], 10, 0.6, 14, 1.8, 18, 4],
             "line-dasharray": [2, 1.5]
         }
@@ -228,7 +228,7 @@ function addItineraryLayers() {
     map.addLayer({
         id: "itineraire-casing", type: "line", source: "itineraire", layout: round,
         paint: {
-            "line-color": "#ffffff",
+            "line-color": "#F6F5F0",
             "line-width": ["interpolate", ["linear"], ["zoom"], 10, 5, 14, 11, 18, 19]
         }
     });
