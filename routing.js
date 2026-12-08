@@ -262,7 +262,7 @@
         return { fastest, vegetation, tolerance: tol, budget, sameRoute: fastest.key === vegetation.key };
     }
 
-    const api = { buildGraph, snapToNode, computeRoutes, dijkstra, tolerance, SEUIL_VEGE };
+    const api = { buildGraph, snapToNode, computeRoutes, dijkstra, tolerance, makeRoute, MinHeap, SEUIL_VEGE };
     if (typeof module !== "undefined" && module.exports) module.exports = api;
     else root.Routing = api;
 
