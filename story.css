@@ -10,20 +10,17 @@ body { height: auto; overflow: visible; }
     min-height: 100vh; min-height: 100dvh;
     display: flex; align-items: center; justify-content: center;
     padding: 40px 20px; text-align: center;
-    background:
-        radial-gradient(900px 500px at 15% 10%, #e3f2dc 0%, transparent 60%),
-        radial-gradient(800px 500px at 90% 90%, #dcebf9 0%, transparent 60%),
-        var(--bg);
+    background: var(--bg);
 }
 .hero-inner { width: min(820px, 100%); display: flex; flex-direction: column; align-items: center; gap: 22px; }
 .hero .site-title { font-size: clamp(1.6rem, 4vw, 2.8rem); letter-spacing: -0.01em; }
 .hero-list-title { font-weight: 600; color: var(--ink); margin-bottom: -10px; }
 .hero-routes { list-style: none; display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
-.hero-routes li { padding: 8px 18px; border-radius: 999px; font-size: 0.9rem; font-weight: 600; }
+.hero-routes li { padding: 8px 18px; border-radius: 4px; font-size: 0.9rem; font-weight: 600; }
 .hr-rapide { background: var(--rap-light); color: var(--rap-text); }
 .hr-veg    { background: var(--veg-light); color: var(--veg-text); }
 .hr-eau    { background: var(--eau-light); color: var(--eau-text); }
-.hr-air    { background: #f3e6c9; color: #7a5a14; }
+.hr-air    { background: #D9D3C5; color: #4a4437; }
 .hero .btn-blue { padding: 12px 34px; font-size: 1rem; }
 .scroll-hint { font-size: 0.82rem; color: var(--muted); text-decoration: none; }
 .scroll-hint:hover { color: var(--blue); }
@@ -55,8 +52,8 @@ body { height: auto; overflow: visible; }
     display: flex; flex-direction: column; justify-content: center; gap: 12px;
 }
 .badge {
-    align-self: flex-start; padding: 4px 12px; font-size: 0.74rem; font-weight: 600;
-    color: #fff; background: var(--ink); border-radius: 999px;
+    align-self: flex-start; padding: 5px 12px;
+    color: #F6F5F0; background: var(--blue); border-radius: 4px;
 }
 .viewport {
     position: relative; width: 100%; aspect-ratio: 1200 / 640;
@@ -72,7 +69,7 @@ body { height: auto; overflow: visible; }
 .frame {
     position: absolute; z-index: 20; pointer-events: none; opacity: 0;
     border: 3px solid var(--blue); border-radius: 12px;
-    box-shadow: 0 0 0 3000px rgba(10, 20, 40, 0.5);
+    box-shadow: 0 0 0 3000px rgba(41, 45, 42, 0.55);
     transition: all 0.9s cubic-bezier(0.65, 0, 0.35, 1);
 }
 
@@ -90,16 +87,16 @@ body { height: auto; overflow: visible; }
 .routes { position: absolute; inset: 0; width: 100%; height: 100%; display: none; }
 .mock.is-routes .routes { display: block; }
 .route { fill: none; stroke-width: 4; stroke-linecap: round; vector-effect: non-scaling-stroke; transition: opacity 0.4s; }
-.r-veg { stroke: #3a9d2e; } .r-eau { stroke: #2f80d8; } .r-rap { stroke: #6e6e6e; }
+.r-veg { stroke: #4E6B57; } .r-eau { stroke: #44797F; } .r-rap { stroke: #5b5f5a; }
 .mock[data-act="vegetation"] .r-eau, .mock[data-act="vegetation"] .r-rap,
 .mock[data-act="eau"] .r-veg, .mock[data-act="eau"] .r-rap,
 .mock[data-act="rapide"] .r-veg, .mock[data-act="rapide"] .r-eau { opacity: 0.2; }
 .pin {
     position: absolute; width: 20px; height: 20px; border-radius: 50% 50% 50% 0;
-    background: var(--blue); border: 3px solid #fff; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
+    background: var(--blue); border: 3px solid #F6F5F0; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
     transform: translate(-50%, -100%) rotate(-45deg); display: none;
 }
-.pin-a { left: 22%; top: 66.7%; } .pin-b { left: 78%; top: 30%; background: #d32f2f; }
+.pin-a { left: 22%; top: 66.7%; } .pin-b { left: 78%; top: 30%; background: #292D2A; }
 .mock[data-pins="1"] .pin-a, .mock[data-pins="2"] .pin-a, .mock[data-pins="2"] .pin-b { display: block; }
 .mock[data-mode="loop"] .pin-a { left: 45%; top: 55%; }
 
@@ -114,3 +111,27 @@ body { height: auto; overflow: visible; }
     .world, .frame { transition: none; }
     html { scroll-behavior: auto; }
 }
+
+
+/* =============================================
+   CHARTE GRAPHIQUE : sobre, minimaliste, nature & eau en ville
+   Cormorant Garamond (titres) · Manrope (textes) · Manrope Medium (surtitres)
+============================================= */
+h1, h2, h3, .site-title, .calc-title { font-family: 'Cormorant Garamond', Georgia, serif; font-weight: 600; letter-spacing: -0.005em; }
+.site-title { font-size: clamp(1.9rem, 3.6vw, 2.9rem); line-height: 1.12; }
+.calc-title { font-size: clamp(1.15rem, 1.8vw, 1.5rem); }
+.mock .calc-title { font-size: 1.25rem; }
+.dialog h3 { font-size: 1.35rem; }
+
+.panel-title, .kicker, .badge, .hero-list-title {
+    font-family: 'Manrope', sans-serif; font-weight: 500;
+    text-transform: uppercase; letter-spacing: 0.08em; font-size: 0.68rem;
+}
+.hero-list-title { color: var(--muted); }
+.btn-blue { font-weight: 500; letter-spacing: 0.04em; border-width: 1px; }
+.seg { border-width: 1px; }
+.seg-btn, .itin-btn { font-weight: 500; }
+.itin-btn { border-radius: 6px; }
+
+.page-home { background: var(--bg); }
+.map-img { filter: saturate(0.4) sepia(0.15) contrast(0.95); }
