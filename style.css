@@ -1,25 +1,25 @@
 /* =============================================
    IMPORTS ET VARIABLES GLOBALES
 ============================================= */
-@import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=Manrope:wght@300;400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400..800&family=Nunito+Sans:opsz,wght@6..12,300..900&display=swap');
 
 :root {
-    --ink: #292D2A;
-    --text: #3b413d;
-    --muted: #7d8379;
-    --line: #D9D3C5;
-    --bg: #F6F5F0;
-    --bg-soft: #F6F5F0;
+    --ink: #23262F;
+    --text: #3a3d47;
+    --muted: #7a7d86;
+    --line: #E0E0D4;
+    --bg: #F7F7F4;
+    --bg-soft: #F7F7F4;
 
-    --blue: #344D40;
-    --blue-dark: #26382E;
+    --blue: #4D7C0F;
+    --blue-dark: #284106;
 
     /* Itinéraires : fond clair par défaut, version foncée au survol / à la sélection */
-    --veg-light: #E3E8DE;   --veg-dark: #4E6B57;   --veg-text: #344D40;
-    --eau-light: #E1EDEE;   --eau-dark: #44797F;   --eau-text: #2F5A60;
-    --rap-light: #E9E5DB;   --rap-dark: #5b5f5a;   --rap-text: #4a4e49;
+    --veg-light: #E6F2D0;   --veg-dark: #4D7C0F;   --veg-text: #4D7C0F;
+    --eau-light: #D8ECF2;   --eau-dark: #2F7F9A;   --eau-text: #1D5468;
+    --rap-light: #E9E9E4;   --rap-dark: #3a3d47;   --rap-text: #3a3d47;
 
-    --radius: 6px;
+    --radius: 18px;
     --panel-w: 310px;
 }
 
@@ -30,7 +30,7 @@
 
 html, body {
     height: 100%;
-    font-family: 'Manrope', sans-serif;
+    font-family: 'Nunito Sans', sans-serif;
     color: var(--text);
     line-height: 1.5;
     background: var(--bg);
@@ -133,7 +133,7 @@ button { font-family: inherit; }
     border-radius: 8px;
     outline: none;
 }
-.weight-row input:focus { border-color: var(--blue-dark); box-shadow: 0 0 0 3px rgba(52, 77, 64, 0.2); }
+.weight-row input:focus { border-color: var(--blue-dark); box-shadow: 0 0 0 3px rgba(77, 124, 15, 0.25); }
 
 .home-actions {
     display: flex;
@@ -189,7 +189,7 @@ button { font-family: inherit; }
     cursor: pointer;
     transition: background 0.15s, color 0.15s;
 }
-.seg-btn:hover { background: #E9ECE4; }
+.seg-btn:hover { background: #EAF3DA; }
 .seg-btn.active { background: var(--blue); color: #fff; }
 
 /* ─── Encart (varie selon le type d'itinéraire) ─── */
@@ -281,7 +281,7 @@ button { font-family: inherit; }
 }
 .suggestions li small { display: block; color: var(--muted); font-size: 0.68rem; }
 .suggestions li[role="option"]:hover,
-.suggestions li.active { background: #E9ECE4; }
+.suggestions li.active { background: #EAF3DA; }
 .suggestions li.status { color: var(--muted); cursor: default; font-style: italic; }
 
 .pick-btn {
@@ -317,10 +317,10 @@ button { font-family: inherit; }
     background: #fff;
     overflow: hidden;
 }
-.env-bar .seg-vert  { background: #8FA487; }
+.env-bar .seg-vert  { background: #4D7C0F; }
 .env-bar .seg-blanc { background: #fff; }
-.env-bar .seg-bleu  { background: #91B8BC; }
-.env-bar .seg-gris  { background: #BDB8AB; }
+.env-bar .seg-bleu  { background: #8CCADB; }
+.env-bar .seg-gris  { background: #C9C9BE; }
 .env-scale {
     display: flex;
     justify-content: space-between;
@@ -350,10 +350,10 @@ button { font-family: inherit; }
     margin: -1px 0 0 -1px;
 }
 .tm-cell strong { font-size: 0.8rem; }
-.tm-veg    { background: #A8B5A0; }
-.tm-eau    { background: #91B8BC; }
-.tm-mix    { background: linear-gradient(135deg, #A8B5A0 50%, #91B8BC 50%); }
-.tm-urbain { background: #D9D3C5; }
+.tm-veg    { background: #A3D167; }
+.tm-eau    { background: #8CCADB; }
+.tm-mix    { background: linear-gradient(135deg, #A3D167 50%, #8CCADB 50%); }
+.tm-urbain { background: #E0E0D4; }
 
 /* ─── Information santé ─── */
 .health {
@@ -416,15 +416,15 @@ button { font-family: inherit; }
     z-index: 3;
     padding: 8px 10px;
     font-size: 0.74rem;
-    background: rgba(246, 245, 240, 0.95);
+    background: rgba(247, 247, 244, 0.95);
     border: 1px solid var(--line);
     border-radius: 8px;
 }
 .legend-row { display: flex; align-items: center; gap: 8px; padding: 2px 0; }
 .legend-swatch { width: 44px; height: 18px; border: 1px solid #9aa0a8; }
-.sw-veg    { background: #A8B5A0; }
-.sw-eau    { background: #91B8BC; }
-.sw-urbain { background: #D9D3C5; }
+.sw-veg    { background: #A3D167; }
+.sw-eau    { background: #8CCADB; }
+.sw-urbain { background: #E0E0D4; }
 
 /* ─── Flèche du nord ─── */
 .north {
@@ -440,7 +440,7 @@ button { font-family: inherit; }
 }
 
 /* ─── Popup MapLibre ─── */
-.popup { font-family: 'Manrope', sans-serif; font-size: 0.78rem; }
+.popup { font-family: 'Nunito Sans', sans-serif; font-size: 0.78rem; }
 .popup strong { display: block; margin-bottom: 4px; }
 .popup td:first-child { color: var(--muted); padding-right: 8px; white-space: nowrap; }
 
@@ -498,9 +498,9 @@ button { font-family: inherit; }
 
 .layer-row { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .layer-swatch { display: inline-block; width: 28px; height: 10px; border-radius: 2px; }
-.sw-vegetation { background: rgba(168, 181, 160, 0.7); border: 1px solid #344D40; }
-.sw-route  { height: 3px; background: #292D2A; }
-.sw-chemin { height: 0; border-top: 2px dashed #9A8C6E; }
+.sw-vegetation { background: rgba(163, 209, 103, 0.6); border: 1px solid #284106; }
+.sw-route  { height: 3px; background: #23262F; }
+.sw-chemin { height: 0; border-top: 2px dashed #8A8438; }
 
 .sources { padding-left: 18px; margin-top: 4px; font-size: 0.78rem; color: var(--text); }
 .sources li { margin: 3px 0; }
