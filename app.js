@@ -21,10 +21,17 @@ const GRAPH_OPTIONS = {
     excludedAccesPieton: ["Interdit"]
 };
 
-const MARKER_COLORS = { depart: "#344D40", arrivee: "#292D2A" };
+const MARKER_COLORS = { depart: "#2fb344", arrivee: "#e4003a" };
 
 // Couleur du tracé selon le type d'itinéraire choisi (même teinte que les boutons)
-const ROUTE_COLORS = { vegetation: "#4E6B57", eau: "#44797F", rapide: "#5b5f5a" };
+const ROUTE_COLORS = { vegetation: "#3a9d2e", eau: "#2f80d8", rapide: "#6e6e6e" };
+
+// loops.js est chargé ici : pas besoin de modifier index.html
+if (typeof Loops === "undefined") {
+    const sc = document.createElement("script");
+    sc.src = "loops.js";
+    document.head.appendChild(sc);
+}
 
 const ANIMATION_MS = 1000;           // durée d'apparition du tracé
 
@@ -38,7 +45,7 @@ let graph  = null;                   // graphe de routage (routing.js)
 let result = null;                   // { fastest, vegetation, ... } pour le trajet courant
 
 const state = {
-    mode:     "ab",                  // "ab" (départ → arrivée) | "loop" (boucle, pas encore calculée)
+    mode:     "ab",                  // "ab" (départ → arrivée) | "loop" (boucle, Loops.computeLoops)
     selected: null,                  // "vegetation" | "rapide" | null
     weightKg: null
 };
@@ -68,7 +75,7 @@ document.addEventListener("DOMContentLoaded", () => {
                     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
                 }
             },
-            layers: [{ id: "osm", type: "raster", source: "osm", paint: { "raster-saturation": -0.55, "raster-contrast": -0.1 } }]
+            layers: [{ id: "osm", type: "raster", source: "osm" }]
         },
         center: DEFAULT_CENTER,
         zoom: DEFAULT_ZOOM,
@@ -88,6 +95,7 @@ document.addEventListener("DOMContentLoaded", () => {
     setupPickButtons();
     setupAddressSearch();
     setupItineraryButtons();
+    setupLoopSlider();
 });
 
 // ─── PAGES (slide accueil ↔ calculateur) ───────────────────────────────────────
@@ -179,11 +187,11 @@ async function loadData() {
 function addVegetationLayers() {
     map.addLayer({
         id: "vegetation-fill", type: "fill", source: "vegetation",
-        paint: { "fill-color": "#A8B5A0", "fill-opacity": 0.55 }
+        paint: { "fill-color": "#19A458", "fill-opacity": 0.45 }
     });
     map.addLayer({
         id: "vegetation-outline", type: "line", source: "vegetation",
-        paint: { "line-color": "#344D40", "line-width": 0.6, "line-opacity": 0.6 }
+        paint: { "line-color": "#036237", "line-width": 0.6, "line-opacity": 0.6 }
     });
 }
 
@@ -194,7 +202,7 @@ function addRoutesLayers() {
         id: "routes-casing", type: "line", source: "routes",
         layout: { "line-cap": "round", "line-join": "round" },
         paint: {
-            "line-color": "#F6F5F0",
+            "line-color": "#ffffff",
             "line-width": ["interpolate", ["linear"], ["zoom"], 10, 1.5, 14, 4, 18, 9],
             "line-opacity": 0.8
         }
@@ -204,7 +212,7 @@ function addRoutesLayers() {
         filter: ["!", isChemin],
         layout: { "line-cap": "round", "line-join": "round" },
         paint: {
-            "line-color": "#292D2A",
+            "line-color": "#4a4a4a",
             "line-width": ["interpolate", ["linear"], ["zoom"], 10, 0.6, 14, 2, 18, 5]
         }
     });
@@ -213,7 +221,7 @@ function addRoutesLayers() {
         filter: isChemin,
         layout: { "line-cap": "butt", "line-join": "round" },
         paint: {
-            "line-color": "#9A8C6E",
+            "line-color": "#8B5A2B",
             "line-width": ["interpolate", ["linear"], ["zoom"], 10, 0.6, 14, 1.8, 18, 4],
             "line-dasharray": [2, 1.5]
         }
@@ -228,7 +236,7 @@ function addItineraryLayers() {
     map.addLayer({
         id: "itineraire-casing", type: "line", source: "itineraire", layout: round,
         paint: {
-            "line-color": "#F6F5F0",
+            "line-color": "#ffffff",
             "line-width": ["interpolate", ["linear"], ["zoom"], 10, 5, 14, 11, 18, 19]
         }
     });
@@ -297,6 +305,10 @@ function setupModeSwitch() {
     });
 }
 
+function setupLoopSlider() {
+    $("distance").addEventListener("input", () => { if (state.mode === "loop") { clearRoutes(); computeIfReady(); } });
+}
+
 function setMode(mode) {
     state.mode = mode;
     document.querySelectorAll(".seg-btn").forEach(b => {
@@ -310,7 +322,7 @@ function setMode(mode) {
     if (pick.mode === "arrivee" && mode === "loop") stopPick();
 
     clearRoutes();
-    if (mode === "ab") computeIfReady();
+    computeIfReady();
 }
 
 // ─── POINTAGE DU DÉPART / DE LA DESTINATION ────────────────────────────────────
@@ -382,11 +394,7 @@ function applyPoint(kind, snap, label) {
 
     $(PICK_UI[kind].input).value = label || `${node.lat.toFixed(5)}, ${node.lon.toFixed(5)}`;
 
-    if (state.mode === "loop") {
-        showMapMessage("Le calcul des boucles n'est pas encore disponible : seul « Départ → Arrivé » est calculé.", 4500);
-    } else {
-        computeIfReady();
-    }
+    computeIfReady();
 }
 
 // ─── RECHERCHE D'ADRESSE (API Géoplateforme / BAN, voir geocoding.js) ──────────
@@ -538,7 +546,28 @@ function usePoint(kind, lon, lat, label) {
 
 // ─── CALCUL DES ITINÉRAIRES ────────────────────────────────────────────────────
 
+// Distance de la boucle choisie sur le curseur : crans 0/1/2 → 2/5/10 km
+const LOOP_KM = [2, 5, 10];
+const loopLengthM = () => LOOP_KM[+$("distance").value] * 1000;
+
+function computeLoopIfReady() {
+    const src = pick.nodes.depart;
+    if (src === null) return;
+    showMapMessage("Calcul de la boucle…", 1500);
+    // laisse le navigateur afficher le message avant le calcul (quelques centaines de ms au plus)
+    setTimeout(() => {
+        if (typeof Loops === "undefined") { showMapMessage("loops.js n'est pas chargé.", 4000); return; }
+        const loops = Loops.computeLoops(graph, src, loopLengthM());
+        if (!loops) { clearRoutes(); showMapMessage("Impossible de construire une boucle depuis ce point.", 4000); return; }
+        console.info("Boucle LS(24) :", loops.stats, "archive :", loops.archive);
+        result = { fastest: loops.best, vegetation: loops.vegetation, sameRoute: loops.sameRoute, loop: true };
+        updateItineraryButtons(result);
+        if (state.selected) selectType(state.selected); else fitToRoutes([result.fastest, result.vegetation]);
+    }, 30);
+}
+
 function computeIfReady() {
+    if (state.mode === "loop") { computeLoopIfReady(); return; }
     const { depart, arrivee } = pick.nodes;
     if (state.mode !== "ab" || depart === null || arrivee === null) return;
 
@@ -575,7 +604,7 @@ function clearRoutes() {
     $("health-pct").textContent = "";
     $("health-note").textContent = "";
 
-    const idle = state.mode === "loop" ? "Mode boucle : calcul à venir" : "Place le départ et la destination";
+    const idle = state.mode === "loop" ? "Place le départ" : "Place le départ et la destination";
     ["vegetation", "rapide"].forEach(type => {
         const btn = $(`btn-itin-${type}`);
         btn.disabled = true;
@@ -599,6 +628,11 @@ function updateItineraryButtons(res) {
 
     setButtonInfo("rapide", `${km(res.fastest.length)} · ${pct(res.fastest.score)}`);
 
+    if (res.loop) {
+        setButtonInfo("rapide", `${km(res.fastest.length)} · ${Math.round(res.fastest.f2)} % de repassage · ${pct(res.fastest.score)}`);
+        setButtonInfo("vegetation", res.sameRoute ? "Même boucle que l'autre" : `${km(res.vegetation.length)} · ${pct(res.vegetation.score)}`);
+        return;
+    }
     if (res.sameRoute) {
         setButtonInfo("vegetation", "Identique au plus rapide : pas de détour plus vert possible");
     } else {
