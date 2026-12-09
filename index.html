@@ -112,7 +112,13 @@
         <div class="world">
           <div class="mock page-calc" data-mode="ab" aria-hidden="true" inert>
             <aside class="panel">
-              <button type="button" class="btn-blue btn-home" tabindex="-1">Accueil</button>
+              <div class="panel-top-actions">
+                <button type="button" class="btn-blue btn-home" tabindex="-1">Accueil</button>
+                <button type="button" class="btn-blue btn-export m-export" tabindex="-1" disabled>
+                  <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M5 20h14v-2H5v2zm8-17h-2v9.17l-3.59-3.58L6 10l6 6 6-6-1.41-1.41L13 12.17V3z"/></svg>
+                  Exporter GPX
+                </button>
+              </div>
               <div class="panel-block m-type">
                 <span class="panel-title">Type d'itinéraire</span>
                 <div class="seg">
@@ -220,7 +226,13 @@
 
       <section class="page page-calc" id="page-calc" aria-label="Calculateur d'itinéraire">
         <aside class="panel">
-          <button type="button" class="btn-blue btn-home" id="btn-home">Accueil</button>
+          <div class="panel-top-actions">
+            <button type="button" class="btn-blue btn-home" id="btn-home">Accueil</button>
+            <button type="button" class="btn-blue btn-export" id="btn-export-gpx" disabled title="Sélectionnez un itinéraire sur la carte pour l'exporter en GPX">
+              <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M5 20h14v-2H5v2zm8-17h-2v9.17l-3.59-3.58L6 10l6 6 6-6-1.41-1.41L13 12.17V3z"/></svg>
+              Exporter GPX
+            </button>
+          </div>
           <div class="panel-block">
             <span class="panel-title">Type d'itinéraire</span>
             <div class="seg" role="group" aria-label="Type d'itinéraire">
