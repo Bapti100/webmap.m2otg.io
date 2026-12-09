@@ -23,6 +23,8 @@
         $(".m-loop", mock).classList.toggle("active", d.mode === "loop");
         $(".m-ab", mock).classList.toggle("active", d.mode === "ab");
         $(".m-env", mock).hidden = !(d.routes === "1" && d.active);
+        const mExport = $(".m-export", mock);
+        if (mExport) mExport.disabled = !(d.routes === "1" && d.active);
         $(".m-kcal", mock).textContent = d.active
             ? "Dépense estimée : ≈ 410 kcal (exemple)"
             : "Sélectionnez un itinéraire pour estimer votre dépense.";
