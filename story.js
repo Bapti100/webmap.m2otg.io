@@ -79,4 +79,37 @@
             window.scrollTo({ top: 0, behavior: "smooth" });
         }
     }, true);
+
+    // ─── Pop-up GIF qui suit le curseur sur la liste des itinéraires (page 1) ───
+    (function () {
+        const items = document.querySelectorAll(".hero-routes li[data-gif]");
+        if (!items.length) return;
+        const pop = document.createElement("div");
+        pop.className = "hero-pop";
+        const img = document.createElement("img");
+        img.alt = "";
+        pop.appendChild(img);
+        document.body.appendChild(pop);
+
+        const OFFSET = 18;
+        function place(e) {
+            const w = pop.offsetWidth, h = pop.offsetHeight;
+            let x = e.clientX + OFFSET, y = e.clientY + OFFSET;
+            if (x + w > window.innerWidth - 8)  x = e.clientX - OFFSET - w;   // bascule à gauche du curseur
+            if (y + h > window.innerHeight - 8) y = e.clientY - OFFSET - h;   // bascule au-dessus
+            pop.style.transform = `translate(${Math.max(8, x)}px, ${Math.max(8, y)}px)`;
+        }
+
+        items.forEach(li => {
+            new Image().src = li.dataset.gif;                  // précharge
+            li.addEventListener("mouseenter", e => {
+                img.src = li.dataset.gif;
+                pop.classList.add("show");
+                place(e);
+            });
+            li.addEventListener("mousemove", place);
+            li.addEventListener("mouseleave", () => pop.classList.remove("show"));
+        });
+        window.addEventListener("scroll", () => pop.classList.remove("show"), { passive: true });
+    })();
 })();
