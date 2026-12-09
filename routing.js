@@ -132,6 +132,8 @@
             part = Math.min(1, Math.max(0, part));
             const surface = Number.isFinite(p.surface_vege) ? +p.surface_vege : part * aire;
             const vege    = p.classe ? p.classe === "vege" : part >= SEUIL_VEGE;
+            const rawClass = p.classe_general ? String(p.classe_general).trim().toLowerCase() : "";
+            const classeGeneral = rawClass || (vege ? "vege" : "autre");
 
             // Eau (optionnel, quand la couche existera) : champs « part_eau » et/ou « surface_eau »
             const hasEauField = Number.isFinite(p.part_eau) || Number.isFinite(p.surface_eau);
@@ -142,7 +144,7 @@
             const surfaceEau = Number.isFinite(p.surface_eau) ? +p.surface_eau : partEau * aire;
 
             const id = edges.length;
-            edges.push({ id, u, v, length, aire, surface, part, vege, partEau, surfaceEau, coords, props: p });
+            edges.push({ id, u, v, length, aire, surface, part, vege, partEau, surfaceEau, classeGeneral, coords, props: p });
             nodes[u].adj.push(id);
             if (v !== u) nodes[v].adj.push(id);
         }
@@ -187,7 +189,9 @@
 
     // ─── Dijkstra avec coût paramétré par μ ────────────────────────────────────
     // crit : "vege" (par défaut) ou "eau" : la part qui réduit le coût
-const edgeCost = (e, mu, crit) => e.length * (1 + mu * (1 - (crit === "eau" ? e.partEau : e.part)));
+const edgeCost = (e, mu, crit) => crit === "vegeeau"
+    ? e.length * (1 + mu * (1 - e.part)) * (1 + mu * (1 - e.partEau))
+    : e.length * (1 + mu * (1 - (crit === "eau" ? e.partEau : e.part)));
 
     function makeRoute(graph, src, edgeIds) {
         let cur = src, length = 0, aire = 0, surface = 0, surfaceEau = 0;
@@ -199,7 +203,7 @@ const edgeCost = (e, mu, crit) => e.length * (1 + mu * (1 - (crit === "eau" ? e.
             for (let i = coords.length ? 1 : 0; i < c.length; i++) coords.push(c[i]);
             cur = forward ? e.v : e.u;
             length += e.length; aire += e.aire; surface += e.surface; surfaceEau += e.surfaceEau;
-            steps.push({ id, length: e.length, vege: e.vege });
+            steps.push({ id, length: e.length, vege: e.vege, classeGeneral: e.classeGeneral });
         }
         return {
             steps, coords, length, aire, surface,
@@ -286,11 +290,11 @@ const edgeCost = (e, mu, crit) => e.length * (1 + mu * (1 - (crit === "eau" ? e.
         return alternatives;
     }
 
-    function computeRoutes(graph, src, dst) {
+    function computeRoutes(graph, src, dst, opts = {}) {
         const fastest = dijkstra(graph, src, dst, 0);
         if (!fastest) return null;
 
-        const tol    = tolerance(fastest.length);
+        const tol    = Number.isFinite(opts.tolerance) ? opts.tolerance : tolerance(fastest.length);
         const budget = fastest.length * (1 + tol);   // borne basse inutile : le plus court est le minimum
 
         const alternatives = bestAlternatives(graph, src, dst, "vege", fastest, budget);
