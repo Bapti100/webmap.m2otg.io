@@ -325,7 +325,9 @@
         let cands = res.pool.filter(c => c.f1 <= LOOP_TOL * k && c.f2 <= F2_MAX);
         if (!cands.length) cands = [bestC];
 
-        // Score d'une marche : Σ surface / Σ aire pour le critère (« vege » ou « eau »)
+        // Score d'une marche : Σ surface / Σ aire pour « vege » ou « eau »,
+        // et coût = longueur × (1 + μ × (1 − part_vege)) × (1 + μ × (1 − part_eau)) pour « vegeeau »
+        const MU_VEGE_EAU = 10;
         const score = (c, crit) => {
             let a = 0, s = 0;
             for (const id of c.walk.edges) {
@@ -334,17 +336,29 @@
             }
             return a > 0 ? s / a : 0;
         };
+        const costVegeEau = c => {
+            let L = 0, cost = 0;
+            for (const id of c.walk.edges) {
+                const e = graph.edges[id];
+                L += e.length;
+                cost += e.length * (1 + MU_VEGE_EAU * (1 - e.part)) * (1 + MU_VEGE_EAU * (1 - e.partEau));
+            }
+            return L > 0 ? cost / L : Infinity;
+        };
         const shared = (c, other) => {
             const o = new Set(other.walk.edges);
             let tot = 0, com = 0;
             for (const id of new Set(c.walk.edges)) { const len = graph.edges[id].length; tot += len; if (o.has(id)) com += len; }
             return tot > 0 ? com / tot : 1;
         };
-        // 3 meilleures boucles pour un critère : meilleur score, puis les suivantes de préférence assez
+        // 3 meilleures boucles pour un critère : meilleur score (ou moindre coût), puis les suivantes de préférence assez
         // différentes (au plus 80 % de longueur en commun avec celles déjà retenues), sinon les suivantes.
         const top3 = crit => {
-            const ranked = cands.map(c => ({ c, sc: score(c, crit) }))
-                .sort((x, y) => y.sc - x.sc || x.c.f2 - y.c.f2).map(r => r.c);
+            const ranked = crit === "vegeeau"
+                ? cands.map(c => ({ c, sc: costVegeEau(c) }))
+                    .sort((x, y) => x.sc - y.sc || x.c.f2 - y.c.f2).map(r => r.c)
+                : cands.map(c => ({ c, sc: score(c, crit) }))
+                    .sort((x, y) => y.sc - x.sc || x.c.f2 - y.c.f2).map(r => r.c);
             const chosen = [];
             for (const c of ranked) {
                 if (chosen.length >= 3) break;
@@ -360,9 +374,10 @@
         const best = route(bestC);
         const vegetations = top3("vege");
         const waters = graph.hasWater ? top3("eau") : [];
+        const vegeWaters = graph.hasWater ? top3("vegeeau") : [];
         const vegetation = vegetations[0];
         return {
-            best, vegetation, vegetation2: vegetations[1] || null, vegetations, waters,
+            best, vegetation, vegetation2: vegetations[1] || null, vegetations, waters, vegeWaters,
             sameRoute: best.key === vegetation.key,
             archive: res.archive.map(c => ({ f1: c.f1, f2: c.f2, L: c.L })),
             stats: {
