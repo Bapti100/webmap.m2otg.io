@@ -324,44 +324,45 @@
 
         let cands = res.pool.filter(c => c.f1 <= LOOP_TOL * k && c.f2 <= F2_MAX);
         if (!cands.length) cands = [bestC];
-        const score = c => {
+
+        // Score d'une marche : Σ surface / Σ aire pour le critère (« vege » ou « eau »)
+        const score = (c, crit) => {
             let a = 0, s = 0;
-            for (const id of c.walk.edges) { a += graph.edges[id].aire; s += graph.edges[id].surface; }
+            for (const id of c.walk.edges) {
+                const e = graph.edges[id];
+                a += e.aire; s += crit === "eau" ? e.surfaceEau : e.surface;
+            }
             return a > 0 ? s / a : 0;
         };
-        let vegC = cands[0], vegS = score(vegC);
-        for (const c of cands) {
-            const sc = score(c);
-            if (sc > vegS + 1e-12 || (Math.abs(sc - vegS) <= 1e-12 && c.f2 < vegC.f2)) { vegC = c; vegS = sc; }
-        }
-
-        // Jusqu'à 3 boucles « végétation » : meilleur score, puis les suivants de préférence assez
-        // différents (au plus 80 % de longueur en commun avec ceux déjà retenus), sinon les suivants.
-        const edgeSet = c => new Set(c.walk.edges);
         const shared = (c, other) => {
-            const o = edgeSet(other);
+            const o = new Set(other.walk.edges);
             let tot = 0, com = 0;
-            for (const id of new Set(c.walk.edges)) { const l = graph.edges[id].length; tot += l; if (o.has(id)) com += l; }
+            for (const id of new Set(c.walk.edges)) { const len = graph.edges[id].length; tot += len; if (o.has(id)) com += len; }
             return tot > 0 ? com / tot : 1;
         };
-        const ranked = cands.filter(c => c.key !== vegC.key)
-            .map(c => ({ c, sc: score(c) }))
-            .sort((x, y) => y.sc - x.sc || x.c.f2 - y.c.f2).map(r => r.c);
-        const chosen = [vegC];
-        for (const c of ranked) {
-            if (chosen.length >= 3) break;
-            if (chosen.every(o => shared(c, o) <= 0.8)) chosen.push(c);
-        }
-        for (const c of ranked) {
-            if (chosen.length >= 3) break;
-            if (!chosen.includes(c)) chosen.push(c);
-        }
+        // 3 meilleures boucles pour un critère : meilleur score, puis les suivantes de préférence assez
+        // différentes (au plus 80 % de longueur en commun avec celles déjà retenues), sinon les suivantes.
+        const top3 = crit => {
+            const ranked = cands.map(c => ({ c, sc: score(c, crit) }))
+                .sort((x, y) => y.sc - x.sc || x.c.f2 - y.c.f2).map(r => r.c);
+            const chosen = [];
+            for (const c of ranked) {
+                if (chosen.length >= 3) break;
+                if (chosen.every(o => shared(c, o) <= 0.8)) chosen.push(c);
+            }
+            for (const c of ranked) {
+                if (chosen.length >= 3) break;
+                if (!chosen.includes(c)) chosen.push(c);
+            }
+            return chosen.map(route);
+        };
 
-        const best = route(bestC), vegetation = route(vegC);
-        const vegetations = chosen.map(route);
-        const vegetation2 = vegetations[1] || null;
+        const best = route(bestC);
+        const vegetations = top3("vege");
+        const waters = graph.hasWater ? top3("eau") : [];
+        const vegetation = vegetations[0];
         return {
-            best, vegetation, vegetation2, vegetations,
+            best, vegetation, vegetation2: vegetations[1] || null, vegetations, waters,
             sameRoute: best.key === vegetation.key,
             archive: res.archive.map(c => ({ f1: c.f1, f2: c.f2, L: c.L })),
             stats: {
