@@ -301,7 +301,7 @@
 
     // ─── 4) Point d'entrée ─────────────────────────────────────────────────────
     /**
-     * Retourne { best, vegetation, vegetation2, archive, stats } ou null.
+     * Retourne { best, vegetation, vegetation2, vegetations, archive, stats } ou null.
      *  best       : boucle de l'article (f1 minimal, puis f2 minimal)
      *  vegetation : parmi les marches évaluées proches de k et peu redondantes, meilleur Σsurface/Σaire
      *  vegetation2 : 2e meilleur score, de préférence assez différente de la 1re
@@ -335,24 +335,33 @@
             if (sc > vegS + 1e-12 || (Math.abs(sc - vegS) <= 1e-12 && c.f2 < vegC.f2)) { vegC = c; vegS = sc; }
         }
 
-        // 2e boucle « végétation » : meilleur score suivant, de préférence assez différente de la 1re
-        // (au plus 80 % de sa longueur en commun avec elle) ; sinon la suivante, simplement distincte.
-        const vegEdges = new Set(vegC.walk.edges);
-        const shared = c => {
-            const uniq = new Set(c.walk.edges);
+        // Jusqu'à 3 boucles « végétation » : meilleur score, puis les suivants de préférence assez
+        // différents (au plus 80 % de longueur en commun avec ceux déjà retenus), sinon les suivants.
+        const edgeSet = c => new Set(c.walk.edges);
+        const shared = (c, other) => {
+            const o = edgeSet(other);
             let tot = 0, com = 0;
-            for (const id of uniq) { const l = graph.edges[id].length; tot += l; if (vegEdges.has(id)) com += l; }
+            for (const id of new Set(c.walk.edges)) { const l = graph.edges[id].length; tot += l; if (o.has(id)) com += l; }
             return tot > 0 ? com / tot : 1;
         };
         const ranked = cands.filter(c => c.key !== vegC.key)
-            .map(c => ({ c, sc: score(c), sh: shared(c) }))
-            .sort((x, y) => y.sc - x.sc || x.c.f2 - y.c.f2);
-        const pick2 = ranked.find(r => r.sh <= 0.8) || ranked[0];
+            .map(c => ({ c, sc: score(c) }))
+            .sort((x, y) => y.sc - x.sc || x.c.f2 - y.c.f2).map(r => r.c);
+        const chosen = [vegC];
+        for (const c of ranked) {
+            if (chosen.length >= 3) break;
+            if (chosen.every(o => shared(c, o) <= 0.8)) chosen.push(c);
+        }
+        for (const c of ranked) {
+            if (chosen.length >= 3) break;
+            if (!chosen.includes(c)) chosen.push(c);
+        }
 
         const best = route(bestC), vegetation = route(vegC);
-        const vegetation2 = pick2 ? route(pick2.c) : null;
+        const vegetations = chosen.map(route);
+        const vegetation2 = vegetations[1] || null;
         return {
-            best, vegetation, vegetation2,
+            best, vegetation, vegetation2, vegetations,
             sameRoute: best.key === vegetation.key,
             archive: res.archive.map(c => ({ f1: c.f1, f2: c.f2, L: c.L })),
             stats: {
