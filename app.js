@@ -26,9 +26,10 @@ const MARKER_COLORS = { depart: "#4D7C0F", arrivee: "#ABA549" };
 // Couleur du tracé selon le type d'itinéraire choisi (même teinte que les boutons)
 const ROUTE_COLORS = { vegetation: "#4D7C0F", eau: "#2F7F9A", rapide: "#3a3d47" };   // A → B
 
-// Couleurs des itinéraires : 1er / 2e / 3e « végétation », 1er / 2e / 3e « eau » ; le plus rapide (A → B) est gris
-const VEG_COLORS = ["#4D7C0F", "#ABA549", "#B5651D"];
-const EAU_COLORS = ["#2F7F9A", "#5FB3CE", "#1D4E6B"];
+// Couleurs des itinéraires : 1er / 2e / 3e « végétation », 1er / 2e / 3e « eau », 1er / 2e / 3e « végé & eau »
+const VEG_COLORS     = ["#4D7C0F", "#ABA549", "#B5651D"];
+const EAU_COLORS     = ["#2F7F9A", "#5FB3CE", "#1D4E6B"];
+const VEGEEAU_COLORS = ["#2B7A68", "#4AA38E", "#194D41"];
 
 // loops.js est chargé ici : pas besoin de modifier index.html
 if (typeof Loops === "undefined") {
@@ -36,15 +37,14 @@ if (typeof Loops === "undefined") {
     sc.src = "loops.js";
     document.head.appendChild(sc);
 }
-// Mode boucle : 2 boutons (végétation, eau) avec un menu de 3 boucles chacun ; A → B : 3 boutons.
+// Mode boucle : 3 boutons (végétation, eau, végé & eau) avec un menu de 3 boucles chacun ; A → B : 3 boutons.
 // Style ajouté ici pour ne pas toucher au CSS.
 {
     const st = document.createElement("style");
     st.textContent = `
         .itineraires-bar { position: relative; }
-        .itineraires-bar[data-mode="loop"] { grid-template-columns: repeat(2, 1fr); }
+        .itineraires-bar[data-mode="ab"] #btn-itin-vegeeau { display: none; }
         .itineraires-bar[data-mode="loop"] #btn-itin-rapide { display: none; }
-        @media (max-width: 900px) { .itineraires-bar[data-mode="loop"] { grid-template-columns: 1fr; } }
         .itin-menu {
             position: absolute; bottom: calc(100% + 6px); z-index: 20;
             display: flex; flex-direction: column; gap: 4px; padding: 6px;
@@ -77,9 +77,8 @@ let result = null;                   // { fastest, vegetation, ... } pour le tra
 
 const state = {
     mode:     "ab",                  // "ab" (départ → arrivée) | "loop" (boucle, Loops.computeLoops)
-    selected: null,                  // "vegetation" | "eau" | "rapide" | null
-    variant:  0,                     // boucle choisie dans le menu (index dans result.groups[selected])
-    weightKg: null
+    selected: null,                  // "vegetation" | "eau" | "rapide" | "vegeeau" | null
+    variant:  0                      // boucle choisie dans le menu (index dans result.groups[selected])
 };
 
 const pick = {
@@ -122,13 +121,13 @@ document.addEventListener("DOMContentLoaded", () => {
 
     setupPages();
     setupDataDialog();
-    setupWeightInput();
     setupModeSwitch();
     setupPickButtons();
     setupAddressSearch();
     setupItineraryButtons();
     setupExportButton();
     setupLoopSlider();
+    setupDetourControls();
 });
 
 // ─── PAGES (slide accueil ↔ calculateur) ───────────────────────────────────────
@@ -372,7 +371,71 @@ function setMode(mode) {
 }
 
 function setupLoopSlider() {
-    $("distance").addEventListener("input", () => { if (state.mode === "loop") { clearRoutes(); computeIfReady(); } });
+    const slider = $("distance");
+    const valEl  = $("distance-val");
+    let lastKm = Math.round(parseFloat(slider.value));
+    let timer  = null;
+
+    const syncLabel = () => {
+        const km = Math.round(parseFloat(slider.value));
+        if (valEl) valEl.textContent = `${km} km`;
+        return km;
+    };
+    syncLabel();
+
+    const triggerCompute = () => {
+        clearTimeout(timer);
+        const km = syncLabel();
+        if (km === lastKm) return;
+        lastKm = km;
+        if (state.mode === "loop") { clearRoutes(); computeIfReady(); }
+    };
+
+    slider.addEventListener("input", () => {
+        syncLabel();
+        clearTimeout(timer);
+        timer = setTimeout(triggerCompute, 250);
+    });
+    slider.addEventListener("change", triggerCompute);
+}
+
+function getDetourTolerance() {
+    const toggle = $("detour-toggle");
+    if (!toggle || toggle.getAttribute("aria-checked") !== "true") return null;
+    return parseFloat($("detour-slider").value) / 100;
+}
+
+function setupDetourControls() {
+    const toggle = $("detour-toggle");
+    const slider = $("detour-slider");
+    const valEl  = $("detour-val");
+    if (!toggle || !slider || !valEl) return;
+
+    let timer = null;
+    const syncUI = () => {
+        const on = toggle.getAttribute("aria-checked") === "true";
+        slider.disabled = !on;
+        valEl.textContent = on ? `${Math.round(parseFloat(slider.value))} %` : "Auto";
+    };
+    syncUI();
+
+    toggle.addEventListener("click", () => {
+        const next = toggle.getAttribute("aria-checked") !== "true";
+        toggle.setAttribute("aria-checked", String(next));
+        syncUI();
+        if (state.mode === "ab") computeIfReady();
+    });
+
+    slider.addEventListener("input", () => {
+        syncUI();
+        if (toggle.getAttribute("aria-checked") !== "true") return;
+        clearTimeout(timer);
+        timer = setTimeout(() => { if (state.mode === "ab") computeIfReady(); }, 150);
+    });
+    slider.addEventListener("change", () => {
+        clearTimeout(timer);
+        if (toggle.getAttribute("aria-checked") === "true" && state.mode === "ab") computeIfReady();
+    });
 }
 
 // ─── POINTAGE DU DÉPART / DE LA DESTINATION ────────────────────────────────────
@@ -596,9 +659,8 @@ function usePoint(kind, lon, lat, label) {
 
 // ─── CALCUL DES ITINÉRAIRES ────────────────────────────────────────────────────
 
-// Curseur : crans 0 / 1 / 2 → 2 / 5 / 10 km
-const LOOP_KM = [2, 5, 10];
-const loopLengthM = () => LOOP_KM[+$("distance").value] * 1000;
+// Curseur continu de 2 à 15 km (valeur arrondie au kilomètre)
+const loopLengthM = () => Math.round(parseFloat($("distance").value)) * 1000;
 
 function computeLoopIfReady() {
     const src = pick.nodes.depart;
@@ -615,6 +677,7 @@ function computeLoopIfReady() {
             groups: {
                 vegetation: loops.vegetations.map((route, i) => ({ route, color: VEG_COLORS[i], label: `Boucle végétation ${i + 1}` })),
                 eau:        loops.waters.map((route, i) => ({ route, color: EAU_COLORS[i], label: `Boucle eau ${i + 1}` })),
+                vegeeau:    loops.vegeWaters.map((route, i) => ({ route, color: VEGEEAU_COLORS[i], label: `Boucle végé & eau ${i + 1}` })),
                 rapide:     []
             }
         };
@@ -633,7 +696,8 @@ function computeIfReady() {
         return;
     }
 
-    const res = Routing.computeRoutes(graph, depart, arrivee);
+    const tol = getDetourTolerance();
+    const res = Routing.computeRoutes(graph, depart, arrivee, tol !== null ? { tolerance: tol } : {});
     if (!res) {
         result = null;
         clearRoutes();
@@ -647,6 +711,7 @@ function computeIfReady() {
         groups: {
             vegetation: [{ route: res.vegetation, color: ROUTE_COLORS.vegetation, label: "Végétation" }],
             eau:        res.water ? [{ route: res.water, color: ROUTE_COLORS.eau, label: "Eau" }] : [],
+            vegeeau:    [],
             rapide:     [{ route: res.fastest, color: ROUTE_COLORS.rapide, label: "Le plus rapide" }]
         }
     };
@@ -664,7 +729,7 @@ function afterCompute() {
 }
 
 const groupAlts = g => (result && result.groups[g]) || [];
-const allRoutes = () => ["vegetation", "eau", "rapide"].flatMap(g => groupAlts(g).map(a => a.route));
+const allRoutes = () => ["vegetation", "eau", "rapide", "vegeeau"].flatMap(g => groupAlts(g).map(a => a.route));
 
 function clearRoutes() {
     result = null;
@@ -680,11 +745,12 @@ function clearRoutes() {
     state.variant = 0;
     closeMenu();
     const idle = state.mode === "loop" ? "Place le point de départ" : "Place le départ et la destination";
-    ["vegetation", "eau", "rapide"].forEach(type => {
+    ["vegetation", "eau", "rapide", "vegeeau"].forEach(type => {
         const btn = $(`btn-itin-${type}`);
         btn.disabled = true;
         btn.classList.remove("active");
-        btn.querySelector("small").textContent = (type === "eau" && !(graph && graph.hasWater)) ? "Données eau à venir" : idle;
+        btn.querySelector("small").textContent = ((type === "eau" || type === "vegeeau") && !(graph && graph.hasWater))
+            ? "Données eau à venir" : idle;
     });
     updateExportButton();
 }
@@ -694,7 +760,7 @@ function clearRoutes() {
 function setupItineraryButtons() {
     $("btn-itin-vegetation").closest(".itineraires-bar").dataset.mode = state.mode;
 
-    ["vegetation", "eau", "rapide"].forEach(g => {
+    ["vegetation", "eau", "rapide", "vegeeau"].forEach(g => {
         $(`btn-itin-${g}`).addEventListener("click", () => {
             if (!result || !groupAlts(g).length) return;
             if (state.selected !== g) activateGroup(g, 0, true);   // 1er clic : on met ce groupe en avant (+ menu en mode boucle)
@@ -709,9 +775,10 @@ function setupItineraryButtons() {
     document.addEventListener("keydown", e => { if (e.key === "Escape") closeMenu(); });
 }
 
-const kmText = m => (m / 1000).toFixed(1).replace(".", ",") + " km";
-const pctVege = r => Math.round(r.score * 100) + " % de végétation";
-const pctEau  = r => Math.round(r.scoreEau * 100) + " % d'eau";
+const kmText     = m => (m / 1000).toFixed(1).replace(".", ",") + " km";
+const pctVege    = r => Math.round(r.score * 100) + " % de végétation";
+const pctEau     = r => Math.round(r.scoreEau * 100) + " % d'eau";
+const pctVegeEau = r => `${Math.round(r.score * 100)} % végé · ${Math.round((r.scoreEau || 0) * 100)} % eau`;
 
 function updateItineraryButtons(res) {
     const info = (g, pct) => {
@@ -724,6 +791,7 @@ function updateItineraryButtons(res) {
     info("vegetation", pctVege);
     info("eau", pctEau);
     info("rapide", pctVege);
+    info("vegeeau", pctVegeEau);
 }
 
 function setButtonInfo(type, text) {
@@ -751,7 +819,7 @@ function renderMenu(group) {
     const menu = getMenu();
     menu.dataset.group = group;
     menu.innerHTML = "";
-    const pct = group === "eau" ? pctEau : pctVege;
+    const pct = group === "eau" ? pctEau : group === "vegeeau" ? pctVegeEau : pctVege;
     groupAlts(group).forEach((alt, i) => {
         const on = state.selected === group && i === state.variant;
         const b = document.createElement("button");
@@ -809,7 +877,7 @@ function shownItems(selGroup) {
     const items = [];
     const add = (g, i) => items.push({ group: g, idx: i, alt: groupAlts(g)[i] });
     if (result.loop && selGroup) groupAlts(selGroup).forEach((_, i) => add(selGroup, i));
-    else ["vegetation", "eau", "rapide"].forEach(g => { if (groupAlts(g).length) add(g, 0); });
+    else ["vegetation", "eau", "rapide", "vegeeau"].forEach(g => { if (groupAlts(g).length) add(g, 0); });
     return items;
 }
 
@@ -882,10 +950,40 @@ function updateEnvironment(type, route) {
     runs.forEach(r => addBarSegment(bar, r.vege ? "seg-vert" : "seg-blanc", r.length));
     $("env-total").textContent = (route.length / 1000).toFixed(1).replace(".", ",") + " km";
 
-    // Composition : végétation / urbain réels ; eau et mix végétation-eau en attente de données (0 %)
-    const veg = Math.round(route.score * 100);
-    const eau = Math.round((route.scoreEau || 0) * 100);
-    renderTreemap({ veg, eau, mix: 0, urbain: Math.max(0, 100 - veg - eau) });
+    // Composition (treemap) calculée à partir du champ « classe_general » : autre / eau / vege / vegeeau
+    renderTreemap(computeTreemapParts(route));
+}
+
+function computeTreemapParts(route) {
+    const totals = { veg: 0, eau: 0, mix: 0, urbain: 0 };
+    let totalLen = 0;
+
+    for (const s of route.steps || []) {
+        const len = s.length || 0;
+        totalLen += len;
+        const cat = (s.classeGeneral || (s.vege ? "vege" : "autre")).toLowerCase();
+        if (cat === "vege") totals.veg += len;
+        else if (cat === "eau") totals.eau += len;
+        else if (cat === "vegeeau" || cat === "vege_eau" || cat === "vege-eau") totals.mix += len;
+        else totals.urbain += len;
+    }
+
+    if (totalLen <= 0) return { veg: 0, eau: 0, mix: 0, urbain: 100 };
+
+    const keys = ["veg", "eau", "mix", "urbain"];
+    const exact = keys.map(k => ({ k, pct: (100 * totals[k]) / totalLen }));
+    const rounded = {};
+    let sum = 0;
+    for (const item of exact) {
+        const floor = Math.floor(item.pct);
+        rounded[item.k] = floor;
+        sum += floor;
+    }
+    exact.sort((a, b) => (b.pct - Math.floor(b.pct)) - (a.pct - Math.floor(a.pct)));
+    for (let i = 0; i < 100 - sum; i++) {
+        rounded[exact[i % exact.length].k]++;
+    }
+    return rounded;
 }
 
 function addBarSegment(bar, cls, length) {
@@ -926,25 +1024,14 @@ function renderTreemap(parts) {
     });
 }
 
-function setupWeightInput() {
-    $("poids").addEventListener("input", e => {
-        const w = parseFloat(e.target.value);
-        state.weightKg = Number.isFinite(w) && w > 0 ? w : null;
-        if (state.selected && result) updateHealth(groupAlts(state.selected)[state.variant].route);
-    });
-}
-
 function updateHealth(route) {
     const km   = route.length / 1000;
-    const kg   = state.weightKg ?? DEFAULT_WEIGHT_KG;
-    const kcal = Math.round(KCAL_PER_KG_PER_KM * kg * km);
+    const kcal = Math.round(KCAL_PER_KG_PER_KM * DEFAULT_WEIGHT_KG * km);
     const pct  = Math.round(kcal / DAILY_KCAL_REF * 100);
 
     $("health-kcal").textContent = `Kcal dépensées : ${kcal}.`;
     $("health-pct").textContent  = `Représente ${pct} % de vos dépenses journalières en plus.`;
-    $("health-note").textContent = state.weightKg
-        ? ""
-        : `Calculé pour ${DEFAULT_WEIGHT_KG} kg : renseignez votre poids sur la page d'accueil.`;
+    $("health-note").textContent = `Calculé pour un homme moyen (${DEFAULT_WEIGHT_KG} kg).`;
 }
 
 // ─── EXPORT GPX ────────────────────────────────────────────────────────────────
