@@ -73,7 +73,9 @@ button { font-family: inherit; }
     cursor: pointer;
     transition: background 0.15s, border-color 0.15s;
 }
-.btn-blue:hover { background: var(--blue-dark); border-color: var(--blue-dark); }
+.btn-blue:hover:not(:disabled) { background: var(--blue-dark); border-color: var(--blue-dark); }
+.btn-blue:disabled { opacity: 0.55; cursor: not-allowed; box-shadow: none; }
+.btn-blue:disabled:hover { transform: none; }
 .btn-blue:focus-visible,
 .itin-btn:focus-visible,
 .seg-btn:focus-visible,
@@ -161,7 +163,24 @@ button { font-family: inherit; }
     border-right: 1px solid var(--ink);
     background: var(--bg);
 }
-.btn-home { align-self: center; padding: 6px 28px; }
+.panel-top-actions {
+    display: grid;
+    grid-template-columns: 1fr 1.4fr;
+    gap: 8px;
+    align-items: stretch;
+}
+.panel-top-actions .btn-blue {
+    width: 100%;
+    min-width: 0;
+    padding: 7px 10px;
+    font-size: 0.8rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    white-space: nowrap;
+}
+.panel-top-actions .btn-export svg { flex-shrink: 0; }
 
 .panel-block { display: flex; flex-direction: column; gap: 6px; }
 .panel-title {
