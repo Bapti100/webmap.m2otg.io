@@ -101,6 +101,7 @@
         const index = new Map();
         const edges = [];
         let skipped = 0;
+        let hasWater = false;
 
         const getNode = c => {
             const k = nodeKey(c);
@@ -132,8 +133,16 @@
             const surface = Number.isFinite(p.surface_vege) ? +p.surface_vege : part * aire;
             const vege    = p.classe ? p.classe === "vege" : part >= SEUIL_VEGE;
 
+            // Eau (optionnel, quand la couche existera) : champs « part_eau » et/ou « surface_eau »
+            const hasEauField = Number.isFinite(p.part_eau) || Number.isFinite(p.surface_eau);
+            if (hasEauField) hasWater = true;
+            let partEau = Number.isFinite(p.part_eau) ? +p.part_eau
+                        : (Number.isFinite(p.surface_eau) ? p.surface_eau / aire : 0);
+            partEau = Math.min(1, Math.max(0, partEau));
+            const surfaceEau = Number.isFinite(p.surface_eau) ? +p.surface_eau : partEau * aire;
+
             const id = edges.length;
-            edges.push({ id, u, v, length, aire, surface, part, vege, coords, props: p });
+            edges.push({ id, u, v, length, aire, surface, part, vege, partEau, surfaceEau, coords, props: p });
             nodes[u].adj.push(id);
             if (v !== u) nodes[v].adj.push(id);
         }
@@ -160,7 +169,7 @@
         }
         const mainComp = sizes.length ? sizes.indexOf(Math.max(...sizes)) : -1;
 
-        return { nodes, edges, skipped, nComponents: nComp, mainComp };
+        return { nodes, edges, skipped, nComponents: nComp, mainComp, hasWater };
     }
 
     // ─── Accrochage d'un clic au nœud le plus proche (réseau principal) ────────
@@ -177,10 +186,11 @@
     }
 
     // ─── Dijkstra avec coût paramétré par μ ────────────────────────────────────
-    const edgeCost = (e, mu) => e.length * (1 + mu * (1 - e.part));
+    // crit : "vege" (par défaut) ou "eau" : la part qui réduit le coût
+const edgeCost = (e, mu, crit) => e.length * (1 + mu * (1 - (crit === "eau" ? e.partEau : e.part)));
 
     function makeRoute(graph, src, edgeIds) {
-        let cur = src, length = 0, aire = 0, surface = 0;
+        let cur = src, length = 0, aire = 0, surface = 0, surfaceEau = 0;
         const coords = [], steps = [];
         for (const id of edgeIds) {
             const e = graph.edges[id];
@@ -188,17 +198,18 @@
             const c = forward ? e.coords : e.coords.slice().reverse();
             for (let i = coords.length ? 1 : 0; i < c.length; i++) coords.push(c[i]);
             cur = forward ? e.v : e.u;
-            length += e.length; aire += e.aire; surface += e.surface;
+            length += e.length; aire += e.aire; surface += e.surface; surfaceEau += e.surfaceEau;
             steps.push({ id, length: e.length, vege: e.vege });
         }
         return {
             steps, coords, length, aire, surface,
             score: aire > 0 ? surface / aire : 0,      // Σ surface_vege / Σ aire
+            scoreEau: aire > 0 ? surfaceEau / aire : 0,
             key: edgeIds.join("-")
         };
     }
 
-    function dijkstra(graph, src, dst, mu) {
+    function dijkstra(graph, src, dst, mu, crit) {
         const n = graph.nodes.length;
         const dist = new Float64Array(n).fill(Infinity);
         const prevEdge = new Int32Array(n).fill(-1);
@@ -214,7 +225,7 @@
             for (const eid of graph.nodes[u].adj) {
                 const e = graph.edges[eid];
                 const v = e.u === u ? e.v : e.u;
-                const nd = d + edgeCost(e, mu);
+                const nd = d + edgeCost(e, mu, crit);
                 if (nd < dist[v]) {
                     dist[v] = nd; prevEdge[v] = eid; prevNode[v] = u;
                     heap.push(nd, v);
@@ -237,19 +248,17 @@
         return tot > 0 ? com / tot : 1;
     }
 
-    // ─── Les 2 itinéraires ─────────────────────────────────────────────────────
-    function computeRoutes(graph, src, dst) {
-        const fastest = dijkstra(graph, src, dst, 0);
-        if (!fastest) return null;
-
-        const tol    = tolerance(fastest.length);
-        const budget = fastest.length * (1 + tol);   // borne basse inutile : le plus court est le minimum
+    // ─── Les itinéraires ───────────────────────────────────────────────────────
+    // Pour un critère (« vege » ou « eau »), jusqu'à 3 itinéraires : meilleur score dans le budget de
+    // distance, puis les suivants de préférence assez différents (au plus 80 % en commun avec ceux pris).
+    function bestAlternatives(graph, src, dst, crit, fastest, budget) {
+        const scoreOf = r => crit === "eau" ? r.scoreEau : r.score;
         const candidates = [fastest];
 
         // Phase 1 : on monte μ jusqu'à dépasser le budget
         let lo = 0, hi = null;
         for (const mu of [0.1, 0.25, 0.5, 1, 2, 4, 8, 16, 32, 64, 128]) {
-            const r = dijkstra(graph, src, dst, mu);
+            const r = dijkstra(graph, src, dst, mu, crit);
             if (r.length <= budget) { candidates.push(r); lo = mu; }
             else { hi = mu; break; }
         }
@@ -257,20 +266,14 @@
         if (hi !== null) {
             for (let i = 0; i < 14; i++) {
                 const mid = (lo + hi) / 2;
-                const r = dijkstra(graph, src, dst, mid);
+                const r = dijkstra(graph, src, dst, mid, crit);
                 if (r.length <= budget) { candidates.push(r); lo = mid; }
                 else hi = mid;
             }
         }
 
-        // Meilleur score de végétation ; à score égal, le plus court
-        const vegetation = candidates.reduce((best, r) =>
-            (r.score > best.score + 1e-12 || (Math.abs(r.score - best.score) <= 1e-12 && r.length < best.length)) ? r : best);
-
-        // Jusqu'à 3 itinéraires « végétation » différents : meilleur score, puis les suivants
-        // de préférence assez différents (au plus 80 % de longueur en commun avec ceux déjà pris)
         const uniq = [...new Map(candidates.map(c => [c.key, c])).values()]
-            .sort((x, y) => y.score - x.score || x.length - y.length);
+            .sort((x, y) => scoreOf(y) - scoreOf(x) || x.length - y.length);
         const alternatives = [];
         for (const c of uniq) {
             if (alternatives.length >= 3) break;
@@ -280,8 +283,26 @@
             if (alternatives.length >= 3) break;
             if (!alternatives.includes(c)) alternatives.push(c);
         }
+        return alternatives;
+    }
 
-        return { fastest, vegetation, alternatives, tolerance: tol, budget, sameRoute: fastest.key === vegetation.key };
+    function computeRoutes(graph, src, dst) {
+        const fastest = dijkstra(graph, src, dst, 0);
+        if (!fastest) return null;
+
+        const tol    = tolerance(fastest.length);
+        const budget = fastest.length * (1 + tol);   // borne basse inutile : le plus court est le minimum
+
+        const alternatives = bestAlternatives(graph, src, dst, "vege", fastest, budget);
+        const waterAlternatives = graph.hasWater ? bestAlternatives(graph, src, dst, "eau", fastest, budget) : [];
+
+        return {
+            fastest,
+            vegetation: alternatives[0], alternatives,
+            water: waterAlternatives[0] || null, waterAlternatives,
+            tolerance: tol, budget,
+            sameRoute: fastest.key === alternatives[0].key
+        };
     }
 
     const api = { buildGraph, snapToNode, computeRoutes, dijkstra, tolerance, makeRoute, MinHeap, SEUIL_VEGE };
