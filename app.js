@@ -127,6 +127,7 @@ document.addEventListener("DOMContentLoaded", () => {
     setupPickButtons();
     setupAddressSearch();
     setupItineraryButtons();
+    setupExportButton();
     setupLoopSlider();
 });
 
@@ -659,7 +660,7 @@ function afterCompute() {
     showRoutes(null, 0, false);
     fitToRoutes(allRoutes());
     if (g && groupAlts(g).length) activateGroup(g, Math.min(state.variant, groupAlts(g).length - 1), false);
-    else { state.selected = null; state.variant = 0; }
+    else { state.selected = null; state.variant = 0; updateExportButton(); }
 }
 
 const groupAlts = g => (result && result.groups[g]) || [];
@@ -685,6 +686,7 @@ function clearRoutes() {
         btn.classList.remove("active");
         btn.querySelector("small").textContent = (type === "eau" && !(graph && graph.hasWater)) ? "Données eau à venir" : idle;
     });
+    updateExportButton();
 }
 
 // ─── BOUTONS DES ITINÉRAIRES ───────────────────────────────────────────────────
@@ -791,6 +793,7 @@ function activateGroup(group, index, withMenu) {
     showRoutes(group, state.variant, true);
     updateEnvironment(group, route);
     updateHealth(route);
+    updateExportButton();
     if (result.loop) { renderMenu(group); if (withMenu) openMenu(group); }
 }
 
@@ -942,6 +945,96 @@ function updateHealth(route) {
     $("health-note").textContent = state.weightKg
         ? ""
         : `Calculé pour ${DEFAULT_WEIGHT_KG} kg : renseignez votre poids sur la page d'accueil.`;
+}
+
+// ─── EXPORT GPX ────────────────────────────────────────────────────────────────
+
+function setupExportButton() {
+    const btn = $("btn-export-gpx");
+    if (!btn) return;
+    btn.addEventListener("click", exportSelectedRouteGpx);
+    updateExportButton();
+}
+
+function getSelectedItinerary() {
+    if (!result || !state.selected) return null;
+    const alts = groupAlts(state.selected);
+    return alts[state.variant] || null;
+}
+
+function updateExportButton() {
+    const btn = $("btn-export-gpx");
+    if (!btn) return;
+    const item = getSelectedItinerary();
+    const ready = Boolean(item && item.route && item.route.coords && item.route.coords.length >= 2);
+    btn.disabled = !ready;
+    btn.title = ready
+        ? `Télécharger l'itinéraire « ${item.label} » au format GPX`
+        : "Sélectionnez un itinéraire sur la carte pour l'exporter en GPX";
+}
+
+function buildGpx(item) {
+    const route = item.route;
+    const name = item.label || "Itinéraire";
+    const km = (route.length / 1000).toFixed(2).replace(".", ",");
+    const parts = [`Distance : ${km} km`, `Végétation : ${Math.round((route.score || 0) * 100)} %`];
+    if (route.scoreEau > 0) parts.push(`Eau : ${Math.round(route.scoreEau * 100)} %`);
+    const desc = parts.join(" · ");
+    const time = new Date().toISOString();
+
+    const trkpts = route.coords
+        .filter(c => Array.isArray(c) && Number.isFinite(c[0]) && Number.isFinite(c[1]))
+        .map(([lon, lat]) => `      <trkpt lat="${lat.toFixed(6)}" lon="${lon.toFixed(6)}"></trkpt>`)
+        .join("\n");
+
+    return [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<gpx version="1.1" creator="Calculateur d\'itinéraire nature" xmlns="http://www.topografix.com/GPX/1/1" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.topografix.com/GPX/1/1 http://www.topografix.com/GPX/1/1/gpx.xsd">',
+        '  <metadata>',
+        `    <name>${escapeHtml(name)}</name>`,
+        `    <desc>${escapeHtml(desc)}</desc>`,
+        `    <time>${time}</time>`,
+        '  </metadata>',
+        '  <trk>',
+        `    <name>${escapeHtml(name)}</name>`,
+        `    <desc>${escapeHtml(desc)}</desc>`,
+        '    <type>walking</type>',
+        '    <trkseg>',
+        trkpts,
+        '    </trkseg>',
+        '  </trk>',
+        '</gpx>',
+        ''
+    ].join("\n");
+}
+
+function slugifyFilename(text) {
+    const slug = String(text || "itineraire")
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "");
+    return `itineraire-${slug || "export"}.gpx`;
+}
+
+function exportSelectedRouteGpx() {
+    const item = getSelectedItinerary();
+    if (!item || !item.route || !item.route.coords || item.route.coords.length < 2) {
+        showMapMessage("Sélectionnez d'abord un itinéraire à exporter.", 3500);
+        return;
+    }
+
+    const gpx = buildGpx(item);
+    const blob = new Blob([gpx], { type: "application/gpx+xml;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = slugifyFilename(item.label);
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 // ─── UTILITAIRES ───────────────────────────────────────────────────────────────
