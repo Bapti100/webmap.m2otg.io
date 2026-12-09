@@ -229,6 +229,14 @@
         return makeRoute(graph, src, ids);
     }
 
+    // Part de la longueur de a qui est aussi dans b (tronçons en commun)
+    function sharedFraction(a, b) {
+        const ids = new Set(b.steps.map(s => s.id));
+        let com = 0, tot = 0;
+        for (const s of a.steps) { tot += s.length; if (ids.has(s.id)) com += s.length; }
+        return tot > 0 ? com / tot : 1;
+    }
+
     // ─── Les 2 itinéraires ─────────────────────────────────────────────────────
     function computeRoutes(graph, src, dst) {
         const fastest = dijkstra(graph, src, dst, 0);
@@ -259,7 +267,21 @@
         const vegetation = candidates.reduce((best, r) =>
             (r.score > best.score + 1e-12 || (Math.abs(r.score - best.score) <= 1e-12 && r.length < best.length)) ? r : best);
 
-        return { fastest, vegetation, tolerance: tol, budget, sameRoute: fastest.key === vegetation.key };
+        // Jusqu'à 3 itinéraires « végétation » différents : meilleur score, puis les suivants
+        // de préférence assez différents (au plus 80 % de longueur en commun avec ceux déjà pris)
+        const uniq = [...new Map(candidates.map(c => [c.key, c])).values()]
+            .sort((x, y) => y.score - x.score || x.length - y.length);
+        const alternatives = [];
+        for (const c of uniq) {
+            if (alternatives.length >= 3) break;
+            if (alternatives.every(a => sharedFraction(c, a) <= 0.8)) alternatives.push(c);
+        }
+        for (const c of uniq) {                       // complète avec les suivants s'il en manque
+            if (alternatives.length >= 3) break;
+            if (!alternatives.includes(c)) alternatives.push(c);
+        }
+
+        return { fastest, vegetation, alternatives, tolerance: tol, budget, sameRoute: fastest.key === vegetation.key };
     }
 
     const api = { buildGraph, snapToNode, computeRoutes, dijkstra, tolerance, makeRoute, MinHeap, SEUIL_VEGE };
