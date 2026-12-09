@@ -518,6 +518,15 @@ button { font-family: inherit; }
 .popup td:first-child { color: var(--muted); padding-right: 8px; white-space: nowrap; }
 
 /* ─── Boutons d'itinéraire : fond clair → couleur foncée au survol / sélection ─── */
+.itineraires-note {
+    padding: 6px 12px 0;
+    font-size: 0.72rem;
+    font-style: italic;
+    color: var(--muted);
+    text-align: center;
+    background: #fff;
+    border-top: 1px solid var(--line);
+}
 .itineraires-bar {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
@@ -525,6 +534,10 @@ button { font-family: inherit; }
     padding: 10px 12px;
     border-top: 1px solid var(--line);
     background: #fff;
+}
+.itineraires-note + .itineraires-bar {
+    border-top: none;
+    padding-top: 6px;
 }
 .itin-btn {
     min-height: 54px;
