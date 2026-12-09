@@ -26,8 +26,8 @@ const MARKER_COLORS = { depart: "#4D7C0F", arrivee: "#ABA549" };
 // Couleur du tracé selon le type d'itinéraire choisi (même teinte que les boutons)
 const ROUTE_COLORS = { vegetation: "#4D7C0F", eau: "#2F7F9A", rapide: "#3a3d47" };
 
-// Mode boucle : le 2e bouton affiche une 2e boucle « végétation » (au lieu du plus rapide)
-const LOOP_ALT_COLOR = "#ABA549";
+// Couleurs des itinéraires « végétation » proposés (1er, 2e, 3e) ; l'itinéraire le plus rapide (A → B) reste gris
+const VEG_COLORS = ["#4D7C0F", "#ABA549", "#B5651D"];
 
 // loops.js est chargé ici : pas besoin de modifier index.html
 if (typeof Loops === "undefined") {
@@ -35,12 +35,29 @@ if (typeof Loops === "undefined") {
     sc.src = "loops.js";
     document.head.appendChild(sc);
 }
-// Style du 2e bouton en mode boucle (ajouté ici pour ne pas toucher au CSS)
+// Deux boutons principaux (végétation, eau) + menu des itinéraires : style ajouté ici pour ne pas toucher au CSS
 {
     const st = document.createElement("style");
     st.textContent = `
-        .itin-btn.alt-veg { background: #F0EECF; color: #5d5826; }
-        .itin-btn.alt-veg:hover:not(:disabled), .itin-btn.alt-veg.active { background: #ABA549; color: #23262F; }`;
+        #btn-itin-rapide { display: none; }
+        .itineraires-bar { grid-template-columns: repeat(2, 1fr); position: relative; }
+        @media (max-width: 900px) { .itineraires-bar { grid-template-columns: 1fr; } }
+        .itin-menu {
+            position: absolute; bottom: calc(100% + 6px); z-index: 20;
+            display: flex; flex-direction: column; gap: 4px; padding: 6px;
+            background: #fff; border: 1px solid #E0E0D4; border-radius: 18px;
+            box-shadow: 0 10px 28px rgba(35, 38, 47, 0.22);
+        }
+        .itin-menu[hidden] { display: none; }
+        .itin-menu button {
+            display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 12px;
+            font: inherit; font-size: 0.8rem; text-align: left; color: #23262F;
+            background: transparent; border: 2px solid transparent; border-radius: 999px; cursor: pointer;
+        }
+        .itin-menu button:hover { background: #F0EECF; }
+        .itin-menu button.active { border-color: var(--sw, #4D7C0F); background: #F7F7F4; font-weight: 700; }
+        .itin-menu .dot { flex: 0 0 14px; height: 14px; border-radius: 50%; background: var(--sw, #4D7C0F); }
+        .itin-menu small { display: block; font-size: 0.68rem; font-weight: 400; color: #7a7d86; }`;
     document.head.appendChild(st);
 }
 
@@ -57,7 +74,8 @@ let result = null;                   // { fastest, vegetation, ... } pour le tra
 
 const state = {
     mode:     "ab",                  // "ab" (départ → arrivée) | "loop" (boucle, Loops.computeLoops)
-    selected: null,                  // "vegetation" | "rapide" | null
+    selected: null,                  // "vegetation" | null  (l'eau viendra avec ses données)
+    variant:  0,                     // itinéraire choisi dans le menu (index dans result.alts)
     weightKg: null
 };
 
@@ -587,12 +605,11 @@ function computeLoopIfReady() {
         const loops = Loops.computeLoops(graph, src, loopLengthM());
         if (!loops) { clearRoutes(); showMapMessage("Impossible de construire une boucle depuis ce point.", 4000); return; }
         console.info("Boucles LS(24) :", loops.stats, "archive :", loops.archive);
-        const alt = loops.vegetation2 || loops.best;           // 2e boucle végétation (sinon boucle de l'article)
-        result = { vegetation: loops.vegetation, fastest: alt, sameRoute: alt.key === loops.vegetation.key, loop: true };
-        updateItineraryButtons(result);
-        showRoutes(null, false);
-        fitToRoutes(displayedRoutes().map(d => d.route));
-        if (state.selected) selectType(state.selected);
+        result = {
+            loop: true,
+            alts: loops.vegetations.map((route, i) => ({ route, color: VEG_COLORS[i], label: `Boucle ${i + 1}` }))
+        };
+        afterCompute();
     }, 30);
 }
 
@@ -607,17 +624,44 @@ function computeIfReady() {
         return;
     }
 
-    result = Routing.computeRoutes(graph, depart, arrivee);
-    if (!result) {
+    const res = Routing.computeRoutes(graph, depart, arrivee);
+    if (!res) {
+        result = null;
         clearRoutes();
         showMapMessage("Aucun chemin entre ces deux points dans le réseau chargé.", 4000);
         return;
     }
 
+    // Menu : jusqu'à 3 itinéraires, les plus végétalisés d'abord, plus le plus rapide s'il est différent
+    const veg = res.alternatives;
+    const list = [veg[0], veg[1], res.fastest, veg[2]].filter(Boolean);
+    const seen = new Set();
+    const picked = list.filter(r => !seen.has(r.key) && seen.add(r.key)).slice(0, 3);
+    let nVeg = 0;
+    result = {
+        loop: false,
+        alts: picked.map(route => {
+            const fast = route.key === res.fastest.key;
+            const i = nVeg;
+            if (!fast) nVeg++;
+            return {
+                route, fast,
+                color: fast ? ROUTE_COLORS.rapide : VEG_COLORS[i],
+                label: fast ? "Le plus rapide" : `Végétation ${nVeg}`
+            };
+        })
+    };
+    afterCompute();
+}
+
+// Après un calcul : bouton, menu, tracé (le meilleur itinéraire végétation d'abord), puis éventuel choix déjà fait
+function afterCompute() {
+    state.variant = Math.min(state.variant, result.alts.length - 1);
     updateItineraryButtons(result);
-    showRoutes(null, false);                         // les itinéraires sont affichés tous ensemble
-    fitToRoutes(displayedRoutes().map(d => d.route));
-    if (state.selected) selectType(state.selected);  // trajet modifié : on remet en avant le type déjà choisi
+    renderMenu();
+    showRoutes(null, false);
+    fitToRoutes(result.alts.map(a => a.route));
+    if (state.selected === "vegetation") activateVegetation(state.variant, false);
 }
 
 function clearRoutes() {
@@ -631,53 +675,41 @@ function clearRoutes() {
     $("health-pct").textContent = "";
     $("health-note").textContent = "";
 
-    setAltButton(state.mode === "loop");
+    state.variant = 0;
+    closeMenu();
     const idle = state.mode === "loop" ? "Place le point de départ" : "Place le départ et la destination";
-    ["vegetation", "rapide"].forEach(type => {
-        const btn = $(`btn-itin-${type}`);
-        btn.disabled = true;
-        btn.classList.remove("active");
-        btn.querySelector("small").textContent = idle;
-    });
+    const btn = $("btn-itin-vegetation");
+    btn.disabled = true;
+    btn.classList.remove("active");
+    btn.querySelector("small").textContent = idle;
     $("btn-itin-eau").classList.remove("active");
 }
 
 // ─── BOUTONS DES ITINÉRAIRES ───────────────────────────────────────────────────
 
 function setupItineraryButtons() {
-    document.querySelectorAll("#page-calc .itin-btn").forEach(btn => {
-        btn.addEventListener("click", () => selectType(btn.dataset.type));
+    $("btn-itin-vegetation").addEventListener("click", () => {
+        if (!result) return;
+        if (state.selected !== "vegetation") activateVegetation(state.variant, true);   // 1er clic : tous les itinéraires + menu
+        else toggleMenu();                                                              // clics suivants : ouvre / ferme le menu
     });
+    // Itinéraire eau : bouton désactivé tant que les données n'existent pas (rien à brancher pour l'instant)
+
+    // le menu se ferme au clic ailleurs ou sur Échap
+    document.addEventListener("click", e => {
+        if (!e.target.closest("#itin-menu") && !e.target.closest("#btn-itin-vegetation")) closeMenu();
+    });
+    document.addEventListener("keydown", e => { if (e.key === "Escape") closeMenu(); });
 }
 
-// En mode boucle, le bouton « rapide » devient « 2e itinéraire végétation »
-function setAltButton(loop) {
-    const btn = $("btn-itin-rapide");
-    if (btn.firstChild && btn.firstChild.nodeType === Node.TEXT_NODE) {
-        btn.firstChild.nodeValue = loop ? "2ᵉ itinéraire végétation" : "Itinéraire rapide";
-    }
-    btn.classList.toggle("alt-veg", loop);
-}
+const kmText  = m => (m / 1000).toFixed(1).replace(".", ",") + " km";
+const pctText = s => Math.round(s * 100) + " % de végétation";
 
 function updateItineraryButtons(res) {
-    const km  = m => (m / 1000).toFixed(1).replace(".", ",") + " km";
-    const pct = s => Math.round(s * 100) + " % de végétation";
-
-    if (res.loop) {
-        setButtonInfo("vegetation", `${km(res.vegetation.length)} · ${pct(res.vegetation.score)}`);
-        setButtonInfo("rapide", res.sameRoute ? "Pas d'autre boucle différente trouvée"
-                                              : `${km(res.fastest.length)} · ${pct(res.fastest.score)}`);
-        return;
-    }
-
-    setButtonInfo("rapide", `${km(res.fastest.length)} · ${pct(res.fastest.score)}`);
-
-    if (res.sameRoute) {
-        setButtonInfo("vegetation", "Identique au plus rapide : pas de détour plus vert possible");
-    } else {
-        const extra = Math.round((res.vegetation.length / res.fastest.length - 1) * 100);
-        setButtonInfo("vegetation", `${km(res.vegetation.length)} (+${extra} %) · ${pct(res.vegetation.score)}`);
-    }
+    const n = res.alts.length;
+    const best = res.alts[0].route;
+    setButtonInfo("vegetation",
+        `${kmText(best.length)} · ${pctText(best.score)} · ${n} itinéraire${n > 1 ? "s" : ""}`);
 }
 
 function setButtonInfo(type, text) {
@@ -686,63 +718,95 @@ function setButtonInfo(type, text) {
     btn.querySelector("small").textContent = text;
 }
 
-// Affiche le tracé du type choisi (animé), l'environnement, la composition et la dépense
-function selectType(type) {
-    if (!result || !ROUTE_COLORS[type] || $(`btn-itin-${type}`).disabled) return;
+// ─── MENU DES ITINÉRAIRES (au-dessus du bouton végétation) ─────────────────────
 
-    state.selected = type;
-    document.querySelectorAll("#page-calc .itin-btn").forEach(b => b.classList.toggle("active", b.dataset.type === type));
+function getMenu() {
+    let menu = $("itin-menu");
+    if (!menu) {
+        menu = document.createElement("div");
+        menu.id = "itin-menu";
+        menu.className = "itin-menu";
+        menu.setAttribute("role", "menu");
+        menu.hidden = true;
+        document.querySelector("#page-calc .itineraires-bar").appendChild(menu);
+    }
+    return menu;
+}
 
-    const route = type === "vegetation" ? result.vegetation : result.fastest;
+function renderMenu() {
+    const menu = getMenu();
+    menu.innerHTML = "";
+    result.alts.forEach((alt, i) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.setAttribute("role", "menuitemradio");
+        b.setAttribute("aria-checked", String(i === state.variant && state.selected === "vegetation"));
+        b.style.setProperty("--sw", alt.color);
+        b.classList.toggle("active", i === state.variant && state.selected === "vegetation");
+        b.innerHTML = `<span class="dot"></span><span>${escapeHtml(alt.label)}` +
+            `<small>${kmText(alt.route.length)} · ${pctText(alt.route.score)}</small></span>`;
+        b.addEventListener("click", () => { activateVegetation(i, false); closeMenu(); });
+        menu.appendChild(b);
+    });
+}
 
-    showRoutes(type, true);                          // tous affichés, celui du bouton en avant et animé
-    updateEnvironment(type, route);
+function placeMenu() {
+    const btn = $("btn-itin-vegetation"), menu = getMenu();
+    menu.style.left  = btn.offsetLeft + "px";
+    menu.style.width = btn.offsetWidth + "px";
+}
+
+function openMenu()  { if (!result) return; renderMenu(); placeMenu(); getMenu().hidden = false; }
+function closeMenu() { const m = $("itin-menu"); if (m) m.hidden = true; }
+function toggleMenu() { const m = getMenu(); if (m.hidden) openMenu(); else closeMenu(); }
+
+// Bouton végétation : tous les itinéraires s'affichent, celui choisi est mis en avant et décrit à gauche
+function activateVegetation(index, withMenu) {
+    if (!result) return;
+    state.selected = "vegetation";
+    state.variant  = Math.min(index, result.alts.length - 1);
+    $("btn-itin-vegetation").classList.add("active");
+    $("btn-itin-eau").classList.remove("active");
+
+    const route = result.alts[state.variant].route;
+    showRoutes(state.variant, true);
+    updateEnvironment("vegetation", route);
     updateHealth(route);
+    renderMenu();
+    if (withMenu) openMenu();
 }
 
 // ─── ANIMATION DU TRACÉ (≈ 1 s) ────────────────────────────────────────────────
 
 let animationId = 0;
 
-const routeColor = type => (type === "rapide" && result && result.loop) ? LOOP_ALT_COLOR : ROUTE_COLORS[type];
-
-// Itinéraires affichés en même temps (l'eau viendra s'ajouter quand les données existeront)
-function displayedRoutes() {
-    if (!result) return [];
-    return [
-        { type: "vegetation", route: result.vegetation, color: routeColor("vegetation") },
-        { type: "rapide",     route: result.fastest,    color: routeColor("rapide") }
-    ];
-}
-
-// selected : type mis en avant (trait épais, au-dessus) ; les autres restent visibles, plus fins et atténués.
-// selected = null : aucun choix encore, tous au même niveau. animate : le tracé choisi se dessine en ≈ 1 s.
+// selected : index de l'itinéraire mis en avant (épais, au-dessus, animé) ; les autres restent visibles, plus fins.
+// selected = null : aucun choix, seul le meilleur itinéraire végétation est affiché (l'eau s'y ajoutera plus tard).
 function showRoutes(selected, animate) {
     const id  = ++animationId;
     const src = map.getSource("itineraire");
-    if (!src) return;
-    const items = displayedRoutes();
+    if (!src || !result) return;
+    const shown = selected === null ? [0] : result.alts.map((_, i) => i);
 
     const collection = partial => ({
         type: "FeatureCollection",
-        features: items.map(it => {
-            const isSel = it.type === selected;
-            const coords = (isSel && partial) ? partial : it.route.coords;
+        features: shown.map(i => {
+            const alt = result.alts[i];
+            const isSel = i === selected;
             return {
                 type: "Feature",
-                properties: { color: it.color, active: selected === null || isSel },
-                geometry: { type: "LineString", coordinates: coords }
+                properties: { color: alt.color, active: selected === null || isSel },
+                geometry: { type: "LineString", coordinates: (isSel && partial) ? partial : alt.route.coords }
             };
         }).filter(f => f.geometry.coordinates.length >= 2)
     });
 
-    const sel = items.find(it => it.type === selected);
-    if (!animate || !sel || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    if (!animate || selected === null || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
         src.setData(collection(null));
         return;
     }
 
-    const line  = turf.lineString(sel.route.coords);
+    const line  = turf.lineString(result.alts[selected].route.coords);
     const total = turf.length(line, { units: "meters" });
     const start = performance.now();
 
@@ -754,12 +818,8 @@ function showRoutes(selected, animate) {
         if (t >= 1) { src.setData(collection(null)); return; }
 
         const dist = total * ease;
-        if (dist > 0.5) {
-            const part = turf.lineSliceAlong(line, 0, dist, { units: "meters" });
-            src.setData(collection(part.geometry.coordinates));
-        } else {
-            src.setData(collection([]));
-        }
+        src.setData(collection(dist > 0.5
+            ? turf.lineSliceAlong(line, 0, dist, { units: "meters" }).geometry.coordinates : []));
         requestAnimationFrame(frame);
     };
     requestAnimationFrame(frame);
@@ -840,9 +900,7 @@ function setupWeightInput() {
     $("poids").addEventListener("input", e => {
         const w = parseFloat(e.target.value);
         state.weightKg = Number.isFinite(w) && w > 0 ? w : null;
-        if (state.selected && result) {
-            updateHealth(state.selected === "vegetation" ? result.vegetation : result.fastest);
-        }
+        if (state.selected && result) updateHealth(result.alts[state.variant].route);
     });
 }
 
