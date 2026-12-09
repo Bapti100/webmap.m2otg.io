@@ -718,41 +718,41 @@ function computeIfReady() {
     afterCompute();
 }
 
-// Après un calcul : bouton, menu, tracé (le meilleur itinéraire végétation d'abord), puis éventuel choix déjà fait
-function afterCompute() {
-    const g = state.selected;
-    updateItineraryButtons(result);
-    showRoutes(null, 0, false);
-    fitToRoutes(allRoutes());
-    if (g && groupAlts(g).length) activateGroup(g, Math.min(state.variant, groupAlts(g).length - 1), false);
-    else { state.selected = null; state.variant = 0; updateExportButton(); }
-}
-
-const groupAlts = g => (result && result.groups[g]) || [];
-const allRoutes = () => ["vegetation", "eau", "rapide", "vegeeau"].flatMap(g => groupAlts(g).map(a => a.route));
-
-function clearRoutes() {
-    result = null;
+function resetSelectionUI() {
     state.selected = null;
-    animationId++;                                    // interrompt une animation en cours
-    map.getSource?.("itineraire") && map.getSource("itineraire").setData(emptyCollection());
-
+    state.variant  = 0;
+    closeMenu();
+    document.querySelectorAll("#page-calc .itin-btn").forEach(b => b.classList.remove("active"));
     $("env-section").hidden = true;
     $("health-kcal").textContent = "Sélectionnez un itinéraire pour estimer votre dépense.";
     $("health-pct").textContent = "";
     $("health-note").textContent = "";
+    updateExportButton();
+}
 
-    state.variant = 0;
-    closeMenu();
+// Après un calcul : met à jour les boutons et affiche le meilleur itinéraire de chaque catégorie
+function afterCompute() {
+    resetSelectionUI();
+    updateItineraryButtons(result);
+    showRoutes(null, 0, false);
+    fitToRoutes(shownItems(null).map(it => it.alt.route));
+}
+
+const groupAlts = g => (result && result.groups[g]) || [];
+
+function clearRoutes() {
+    result = null;
+    animationId++;                                    // interrompt une animation en cours
+    map.getSource?.("itineraire") && map.getSource("itineraire").setData(emptyCollection());
+    resetSelectionUI();
+
     const idle = state.mode === "loop" ? "Place le point de départ" : "Place le départ et la destination";
     ["vegetation", "eau", "rapide", "vegeeau"].forEach(type => {
         const btn = $(`btn-itin-${type}`);
         btn.disabled = true;
-        btn.classList.remove("active");
         btn.querySelector("small").textContent = ((type === "eau" || type === "vegeeau") && !(graph && graph.hasWater))
             ? "Données eau à venir" : idle;
     });
-    updateExportButton();
 }
 
 // ─── BOUTONS DES ITINÉRAIRES ───────────────────────────────────────────────────
@@ -871,7 +871,7 @@ let animationId = 0;
 
 // Itinéraires dessinés :
 //  · A → B : le meilleur de chaque groupe, tous en même temps ;
-//  · boucle : sans choix, la meilleure boucle végétation et la meilleure eau ; avec un choix, les 3 boucles du groupe choisi.
+//  · boucle : sans choix, les 3 meilleurs (végétation, eau, végé & eau) ; avec un choix, les 3 boucles du groupe choisi.
 // Celui qui est sélectionné est épais et animé ; les autres restent visibles, plus fins et atténués.
 function shownItems(selGroup) {
     const items = [];
