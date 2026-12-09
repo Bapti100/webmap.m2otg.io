@@ -59,7 +59,7 @@
       <article class="step" data-target=".m-dist" data-mode="loop" data-pins="0" data-routes="0" data-page="3">
         <span class="kicker">Page 3 · Mode « boucle »</span>
         <h2>La distance de la boucle</h2>
-        <p>2, 5 ou 10 km : déplacez le curseur.</p>
+        <p>De 2 à 15 km : déplacez le curseur.</p>
       </article>
       <article class="step" data-target=".m-start .search-field" data-mode="loop" data-pins="0" data-routes="0" data-page="3">
         <span class="kicker">Page 3 · Mode « boucle »</span>
@@ -129,8 +129,24 @@
               <div class="encart" data-mode="ab">
                 <div class="encart-block loop-only m-dist">
                   <span class="panel-title">Distance de la boucle</span>
-                  <input type="range" class="slider" min="0" max="2" step="1" value="1" tabindex="-1">
-                  <div class="slider-ticks"><span>2 km</span><span>5 km</span><span>10 km</span></div>
+                  <div class="slider-row">
+                    <div class="slider-wrap">
+                      <input type="range" class="slider" min="2" max="15" step="any" value="5" tabindex="-1">
+                      <div class="slider-ticks"><span>2 km</span><span>15 km</span></div>
+                    </div>
+                    <span class="slider-value">5 km</span>
+                  </div>
+                </div>
+                <div class="encart-block ab-only m-detour">
+                  <span class="panel-title">Pourcentage de détour</span>
+                  <div class="detour-row">
+                    <button type="button" class="toggle-switch" role="switch" aria-checked="false" tabindex="-1"><span class="toggle-thumb" aria-hidden="true"></span></button>
+                    <div class="slider-wrap">
+                      <input type="range" class="slider" min="10" max="100" step="1" value="30" disabled tabindex="-1">
+                      <div class="slider-ticks"><span>10 %</span><span>100 %</span></div>
+                    </div>
+                    <span class="slider-value">Auto</span>
+                  </div>
                 </div>
                 <div class="encart-block m-start">
                   <span class="panel-title">Point de départ</span>
@@ -184,6 +200,7 @@
                 <button type="button" class="itin-btn itin-vegetation" data-r="vegetation" tabindex="-1">Itinéraire végétation<small>Place le départ et la destination</small></button>
                 <button type="button" class="itin-btn itin-eau" data-r="eau" tabindex="-1">Itinéraire eau<small>Données eau à venir</small></button>
                 <button type="button" class="itin-btn itin-rapide" data-r="rapide" tabindex="-1">Itinéraire rapide<small>Place le départ et la destination</small></button>
+                <button type="button" class="itin-btn itin-vegeeau m-vegeeau" data-r="vegeeau" tabindex="-1">Itinéraire végé &amp; eau<small>Place le point de départ</small></button>
               </div>
             </main>
           </div>
@@ -209,13 +226,6 @@
               <li>Choisir votre trajet</li>
               <li>Choisir votre type d'itinéraire (végétation, eau ou rapide)</li>
             </ul>
-          </div>
-          <div class="home-perso">
-            <p class="home-perso-title">Information personnelle :</p>
-            <p class="muted">(utilisé pour calculer votre dépense énergétique durant votre trajet)</p>
-            <label class="weight-row" for="poids">Poids :
-              <input type="number" id="poids" min="20" max="250" step="1" inputmode="numeric" placeholder="70"> kg
-            </label>
           </div>
           <div class="home-actions">
             <button type="button" class="btn-blue" id="btn-go-calc">Accéder au calculateur quantique</button>
@@ -243,13 +253,26 @@
           <div class="encart" id="encart" data-mode="ab">
             <div class="encart-block loop-only">
               <label class="panel-title" for="distance">Distance de la boucle</label>
-              <input type="range" id="distance" class="slider" min="0" max="2" step="1" value="1" list="crans-distance">
-              <datalist id="crans-distance">
-                <option value="0" label="2 km"></option>
-                <option value="1" label="5 km"></option>
-                <option value="2" label="10 km"></option>
-              </datalist>
-              <div class="slider-ticks"><span>2 km</span><span>5 km</span><span>10 km</span></div>
+              <div class="slider-row">
+                <div class="slider-wrap">
+                  <input type="range" id="distance" class="slider" min="2" max="15" step="any" value="5">
+                  <div class="slider-ticks"><span>2 km</span><span>15 km</span></div>
+                </div>
+                <span class="slider-value" id="distance-val">5 km</span>
+              </div>
+            </div>
+            <div class="encart-block ab-only">
+              <label class="panel-title" for="detour-slider">Pourcentage de détour</label>
+              <div class="detour-row">
+                <button type="button" class="toggle-switch" id="detour-toggle" role="switch" aria-checked="false" aria-label="Activer un pourcentage de détour personnalisé" title="OFF : valeurs par défaut · ON : valeur du curseur">
+                  <span class="toggle-thumb" aria-hidden="true"></span>
+                </button>
+                <div class="slider-wrap">
+                  <input type="range" id="detour-slider" class="slider" min="10" max="100" step="1" value="30" disabled>
+                  <div class="slider-ticks"><span>10 %</span><span>100 %</span></div>
+                </div>
+                <span class="slider-value" id="detour-val">Auto</span>
+              </div>
             </div>
             <div class="encart-block">
               <label class="panel-title" for="adresse-depart">Point de départ</label>
@@ -316,6 +339,7 @@
             <button type="button" class="itin-btn itin-vegetation" id="btn-itin-vegetation" data-type="vegetation" disabled>Itinéraire végétation<small>Place le départ et la destination</small></button>
             <button type="button" class="itin-btn itin-eau" id="btn-itin-eau" data-type="eau" disabled>Itinéraire eau<small>Données eau à venir</small></button>
             <button type="button" class="itin-btn itin-rapide" id="btn-itin-rapide" data-type="rapide" disabled>Itinéraire rapide<small>Place le départ et la destination</small></button>
+            <button type="button" class="itin-btn itin-vegeeau" id="btn-itin-vegeeau" data-type="vegeeau" disabled>Itinéraire végé &amp; eau<small>Place le point de départ</small></button>
           </div>
         </main>
       </section>
