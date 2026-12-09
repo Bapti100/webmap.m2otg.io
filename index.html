@@ -122,7 +122,7 @@
               <div class="panel-block m-type">
                 <span class="panel-title">Type d'itinéraire</span>
                 <div class="seg">
-                  <button type="button" class="seg-btn m-loop" tabindex="-1">boucle</button>
+                  <button type="button" class="seg-btn m-loop" tabindex="-1">Boucle</button>
                   <button type="button" class="seg-btn m-ab active" tabindex="-1">Départ → Arrivé</button>
                 </div>
               </div>
@@ -170,7 +170,7 @@
                   <div class="env-scale"><span>0 km</span><span>13,9 km</span></div>
                 </div>
                 <div class="panel-block">
-                  <span class="panel-title">Composition de l'itinéraire</span>
+                  <span class="panel-title">Composition des classes de tronçons de l'itinéraire</span>
                   <div class="treemap"><div class="tm-row" style="flex:47"><div class="tm-cell tm-veg" style="flex:1">Végétation<strong>47 %</strong></div></div><div class="tm-row" style="flex:53"><div class="tm-cell tm-urbain" style="flex:1">Urbain<strong>53 %</strong></div></div></div>
                 </div>
               </div>
@@ -246,7 +246,7 @@
           <div class="panel-block">
             <span class="panel-title">Type d'itinéraire</span>
             <div class="seg" role="group" aria-label="Type d'itinéraire">
-              <button type="button" class="seg-btn" data-mode="loop" aria-pressed="false">boucle</button>
+              <button type="button" class="seg-btn" data-mode="loop" aria-pressed="false">Boucle</button>
               <button type="button" class="seg-btn active" data-mode="ab" aria-pressed="true">Départ → Arrivé</button>
             </div>
           </div>
@@ -306,7 +306,7 @@
               <div class="env-scale"><span>0 km</span><span id="env-total">–</span></div>
             </div>
             <div class="panel-block">
-              <span class="panel-title">Composition de l'itinéraire</span>
+              <span class="panel-title">Composition des classes de tronçons de l'itinéraire</span>
               <div class="treemap" id="treemap"></div>
             </div>
           </div>
@@ -335,6 +335,7 @@
               </svg>
             </div>
           </div>
+          <p class="itineraires-note">Pourcentage de surface totale le long de l'itinéraire (diffère du treemap, calculé par catégorie de tronçons).</p>
           <div class="itineraires-bar">
             <button type="button" class="itin-btn itin-vegetation" id="btn-itin-vegetation" data-type="vegetation" disabled>Itinéraire végétation<small>Place le départ et la destination</small></button>
             <button type="button" class="itin-btn itin-eau" id="btn-itin-eau" data-type="eau" disabled>Itinéraire eau<small>Données eau à venir</small></button>
