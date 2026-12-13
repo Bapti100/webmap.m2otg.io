@@ -25,93 +25,6 @@ body { height: auto; overflow: visible; }
 .scroll-hint { font-size: 0.82rem; color: var(--muted); text-decoration: none; }
 .scroll-hint:hover { color: var(--blue); }
 
-/* ─── Pages 2 à 5 : texte à gauche, extrait collant à droite ─── */
-.story {
-    display: grid;
-    grid-template-columns: minmax(300px, 40%) 1fr;
-    gap: 40px;
-    padding: 0 4vw;
-    background: var(--bg-soft);
-}
-.step {
-    min-height: 85vh;
-    display: flex; flex-direction: column; justify-content: center; gap: 12px;
-    opacity: 0.25; transition: opacity 0.4s;
-}
-.step:first-child { margin-top: 10vh; }
-.step.on { opacity: 1; }
-.kicker { font-size: 0.74rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--blue); }
-.step h2 { font-size: clamp(1.5rem, 2.6vw, 2.3rem); line-height: 1.15; color: var(--ink); }
-.step p { font-size: 1.02rem; max-width: 34ch; }
-.step-end { min-height: 50vh; display: flex; align-items: center; }
-.step-end .btn-blue { text-decoration: none; display: inline-block; padding: 12px 30px; }
-
-.stage {
-    position: sticky; top: 0;
-    height: 100vh; height: 100dvh;
-    display: flex; flex-direction: column; justify-content: center; gap: 12px;
-}
-.badge {
-    align-self: flex-start; padding: 5px 12px;
-    color: #F7F7F4; background: var(--blue); border-radius: 4px;
-}
-.viewport {
-    position: relative; width: 100%; aspect-ratio: 1200 / 640;
-    overflow: hidden; background: #fff;
-    border: 2px solid var(--ink); border-radius: 14px;
-    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.18);
-}
-.world {
-    position: absolute; left: 0; top: 0; width: 1200px; height: 640px;
-    transform-origin: 0 0;
-    transition: transform 0.9s cubic-bezier(0.65, 0, 0.35, 1);
-}
-.frame {
-    position: absolute; z-index: 20; pointer-events: none; opacity: 0;
-    border: 3px solid var(--blue); border-radius: 12px;
-    box-shadow: 0 0 0 3000px rgba(35, 38, 47, 0.55);
-    transition: all 0.9s cubic-bezier(0.65, 0, 0.35, 1);
-}
-
-/* ─── Copie statique de la page calculateur ─── */
-.mock { position: relative; width: 1200px; height: 640px; pointer-events: none; user-select: none; background: #fff; border-top: 0; }
-.mock .panel { gap: 10px; padding: 12px; overflow: hidden; }
-.mock .calc-title { padding: 10px 20px; font-size: 1rem; }
-.mock .treemap { height: 80px; }
-.mock .env-section { padding-top: 10px; gap: 10px; }
-.mock .health { margin-top: auto; }
-.mock .itin-btn { opacity: 0.55; }
-.mock.is-routes .itin-btn { opacity: 1; }
-.mock .map-wrapper { overflow: hidden; }
-.map-img { position: absolute; inset: 0; background: url("carte.jpg") center / cover; }
-.routes { position: absolute; inset: 0; width: 100%; height: 100%; display: none; }
-.mock.is-routes .routes { display: block; }
-.route { fill: none; stroke-width: 4; stroke-linecap: round; vector-effect: non-scaling-stroke; transition: opacity 0.4s; }
-.r-veg { stroke: #4D7C0F; } .r-eau { stroke: #2F7F9A; } .r-rap { stroke: #3a3d47; }
-.mock[data-act="vegetation"] .r-eau, .mock[data-act="vegetation"] .r-rap,
-.mock[data-act="eau"] .r-veg, .mock[data-act="eau"] .r-rap,
-.mock[data-act="rapide"] .r-veg, .mock[data-act="rapide"] .r-eau { opacity: 0.2; }
-.pin {
-    position: absolute; width: 20px; height: 20px; border-radius: 50% 50% 50% 0;
-    background: var(--blue); border: 3px solid #F7F7F4; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
-    transform: translate(-50%, -100%) rotate(-45deg); display: none;
-}
-.pin-a { left: 22%; top: 66.7%; } .pin-b { left: 78%; top: 30%; background: #23262F; }
-.mock[data-pins="1"] .pin-a, .mock[data-pins="2"] .pin-a, .mock[data-pins="2"] .pin-b { display: block; }
-.mock[data-mode="loop"] .pin-a { left: 45%; top: 55%; }
-
-/* ─── Mobile ─── */
-@media (max-width: 900px) {
-    .story { display: block; padding: 0 16px; }
-    .stage { position: sticky; top: 0; height: auto; z-index: 5; padding: 8px 0; background: var(--bg-soft); }
-    .step { min-height: 60vh; }
-    .step p { max-width: none; }
-}
-@media (prefers-reduced-motion: reduce) {
-    .world, .frame { transition: none; }
-    html { scroll-behavior: auto; }
-}
-
 /* =============================================
    CHARTE GRAPHIQUE : chaleureuse, moderne, nature & eau en ville
    Fraunces (titres) · Nunito Sans (textes) · vert #4D7C0F · accent #ABA549
@@ -124,7 +37,6 @@ h1, h2, h3, .site-title, .calc-title {
 }
 .site-title { font-size: clamp(1.9rem, 3.6vw, 3rem); line-height: 1.12; }
 .calc-title { font-size: clamp(1.05rem, 1.6vw, 1.35rem); color: var(--forest); }
-.mock .calc-title { font-size: 1.1rem; }
 .dialog h3 { font-size: 1.4rem; color: var(--forest); }
 
 .btn-blue { font-weight: 700; border-width: 2px; border-radius: 999px; padding: 9px 26px; box-shadow: 0 4px 12px rgba(77, 124, 15, 0.28); }
@@ -176,25 +88,6 @@ h1, h2, h3, .site-title, .calc-title {
 .scroll-hint { color: var(--leaf); font-weight: 700; }
 .scroll-hint:hover { color: #fff; }
 
-/* ─── Scrollytelling ─── */
-.story { background: linear-gradient(180deg, #EEF4E1 0%, var(--bg) 18%, var(--bg) 100%); }
-.kicker {
-    align-self: flex-start; padding: 4px 12px; border-radius: 999px;
-    background: var(--accent-soft); color: #5d5826; font-weight: 800; letter-spacing: 0.04em; font-size: 0.72rem;
-}
-.step h2 { color: var(--forest); }
-.step p { font-size: 1.05rem; }
-.step-end .btn-blue { background: var(--accent); border-color: var(--accent); color: var(--ink); }
-.badge { border-radius: 999px; background: var(--blue); color: #fff; font-weight: 700; font-size: 0.78rem; padding: 5px 14px; }
-.viewport { border-radius: 22px; border: 1px solid var(--line); box-shadow: 0 30px 70px rgba(40, 65, 6, 0.22); background: #fff; }
-.frame {
-    border-color: var(--accent);
-    box-shadow: 0 0 0 5px rgba(171, 165, 73, 0.35), 0 0 0 3000px rgba(35, 38, 47, 0.55);
-}
-.map-img { filter: saturate(0.9) sepia(0.08); }
-.route { stroke-width: 5; }
-.pin-b { background: var(--accent); }
-
 /* ─── Pop-up GIF qui suit le curseur (liste des itinéraires, page 1) ─── */
 .hero-routes li { cursor: help; }
 .hero-pop {
@@ -207,3 +100,53 @@ h1, h2, h3, .site-title, .calc-title {
 .hero-pop.show { opacity: 1; visibility: visible; }
 .hero-pop img { display: block; width: 100%; height: auto; border-radius: 9px; }
 @media (hover: none) { .hero-pop { display: none; } }
+
+
+/* ─── Boutons de la page de présentation ─── */
+.hero-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; margin-top: 6px; }
+.hero .hero-actions .btn-blue { background: var(--accent); border-color: var(--accent); color: var(--ink); padding: 13px 34px; font-size: 1rem; }
+.hero .hero-actions .btn-blue:hover { background: #C2BC63; border-color: #C2BC63; }
+.btn-ghost {
+    font: inherit; font-size: 1rem; font-weight: 700; cursor: pointer;
+    padding: 11px 32px; color: #F7F7F4; background: rgba(247, 247, 244, 0.08);
+    border: 2px solid rgba(163, 209, 103, 0.6); border-radius: 999px;
+    transition: background 0.15s, transform 0.15s;
+}
+.btn-ghost:hover { background: rgba(163, 209, 103, 0.25); transform: translateY(-1px); }
+.btn-ghost:focus-visible { outline: 3px solid #f5c542; outline-offset: 2px; }
+
+/* =============================================
+   TUTORIEL : visite guidée en fenêtres successives
+============================================= */
+.tour-shield { position: fixed; inset: 0; z-index: 2000; background: transparent; }
+.tour-shield.no-target { background: rgba(35, 38, 47, 0.6); }
+.tour-spot {
+    position: fixed; z-index: 2001; pointer-events: none; border-radius: 16px;
+    border: 3px solid var(--accent);
+    box-shadow: 0 0 0 6px rgba(171, 165, 73, 0.35), 0 0 0 9999px rgba(35, 38, 47, 0.6);
+    transition: all 0.45s cubic-bezier(0.65, 0, 0.35, 1);
+}
+.tour-spot[hidden] { display: none; }
+.tour-card {
+    position: fixed; left: 0; top: 0; z-index: 2002;
+    width: min(380px, calc(100vw - 24px)); padding: 20px 22px 16px;
+    background: #fff; color: var(--text); border-radius: 20px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
+    transition: transform 0.45s cubic-bezier(0.65, 0, 0.35, 1), opacity 0.2s;
+}
+.tour-count {
+    display: inline-block; padding: 3px 11px; border-radius: 999px;
+    background: var(--accent-soft); color: #5d5826; font-size: 0.72rem; font-weight: 800; letter-spacing: 0.04em;
+}
+.tour-card h3 { margin: 10px 0 6px; font-size: 1.35rem; line-height: 1.2; color: var(--forest); }
+.tour-card p { font-size: 0.95rem; line-height: 1.5; }
+.tour-dots { display: flex; gap: 5px; margin: 14px 0 12px; }
+.tour-dots i { flex: 1; height: 4px; border-radius: 2px; background: var(--line); }
+.tour-dots i.on { background: var(--blue); }
+.tour-nav { display: flex; align-items: center; gap: 8px; }
+.tour-nav .tour-skip { margin-right: auto; font: inherit; font-size: 0.82rem; color: var(--muted); background: none; border: 0; cursor: pointer; text-decoration: underline; }
+.tour-nav .btn-blue, .tour-nav .btn-prev { padding: 7px 20px; font-size: 0.88rem; }
+.tour-nav .btn-prev { font: inherit; font-weight: 700; font-size: 0.88rem; color: var(--blue); background: #fff; border: 2px solid var(--blue); border-radius: 999px; cursor: pointer; }
+.tour-nav .btn-prev[hidden] { display: none; }
+.tour-card :focus-visible { outline: 3px solid #f5c542; outline-offset: 2px; border-radius: 8px; }
+@media (prefers-reduced-motion: reduce) { .tour-spot, .tour-card { transition: none; } }
