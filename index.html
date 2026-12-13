@@ -10,7 +10,7 @@
 </head>
 <body>
 
-  <!-- ═══════════════ PAGE 1 : INTRO PLEIN ÉCRAN ═══════════════ -->
+  <!-- ═══════════════ PAGE 1 : PRÉSENTATION ═══════════════ -->
   <header class="hero" id="intro">
     <div class="hero-inner">
       <h1 class="site-title">Calculateur par apprentissage IA quantique d'itinéraire en reconnection avec la nature</h1>
@@ -22,195 +22,14 @@
         <li class="hr-eau" data-gif="eau.gif">À proximité de l'eau</li>
         <li class="hr-air" data-gif="sonore.gif">Avec le moins de pollution sonore</li>
       </ul>
-      <button type="button" class="btn-blue" id="btn-skip-demo">Passer la démo</button>
-      <a class="scroll-hint" href="#story">Découvrir en 4 étapes ↓</a>
+      <div class="hero-actions">
+        <button type="button" class="btn-blue" id="btn-open-calc">Accéder au calculateur</button>
+        <button type="button" class="btn-ghost" id="btn-tuto">Tutoriel</button>
+      </div>
     </div>
   </header>
 
-  <!-- ═══════════════ PAGES 2 à 5 : SCROLLYTELLING ═══════════════ -->
-  <section class="story" id="story">
-    <div class="story-text">
-
-      <article class="step" data-target=".m-map" data-mode="ab" data-pins="0" data-routes="0" data-page="2">
-        <span class="kicker">Page 2 · Découvrir l'interface</span>
-        <h2>Voici la carte où apparaîtront vos itinéraires</h2>
-      </article>
-      <article class="step" data-target=".m-bar" data-mode="ab" data-pins="0" data-routes="0" data-page="2">
-        <span class="kicker">Page 2 · Découvrir l'interface</span>
-        <h2>Dessous, les différents itinéraires</h2>
-        <p>Vous pouvez les sélectionner en fonction de vos préférences.</p>
-      </article>
-      <article class="step" data-target=".btn-home" data-mode="ab" data-pins="0" data-routes="0" data-page="2">
-        <span class="kicker">Page 2 · Découvrir l'interface</span>
-        <h2>L'accueil</h2>
-        <p>Pour revenir à la page d'introduction du site.</p>
-      </article>
-      <article class="step" data-target=".m-type" data-mode="ab" data-pins="0" data-routes="0" data-page="2">
-        <span class="kicker">Page 2 · Découvrir l'interface</span>
-        <h2>Diverses informations</h2>
-        <p>Telles que le type d'itinéraire : boucle ou départ → arrivée.</p>
-      </article>
-
-      <article class="step" data-target=".m-type" data-mode="loop" data-pins="0" data-routes="0" data-page="3">
-        <span class="kicker">Page 3 · Mode « boucle »</span>
-        <h2>Si vous sélectionnez « boucle »</h2>
-        <p>Vous devez choisir la distance de la boucle ainsi que le point de départ.</p>
-      </article>
-      <article class="step" data-target=".m-dist" data-mode="loop" data-pins="0" data-routes="0" data-page="3">
-        <span class="kicker">Page 3 · Mode « boucle »</span>
-        <h2>La distance de la boucle</h2>
-        <p>De 2 à 15 km : déplacez le curseur.</p>
-      </article>
-      <article class="step" data-target=".m-start .search-field" data-mode="loop" data-pins="0" data-routes="0" data-page="3">
-        <span class="kicker">Page 3 · Mode « boucle »</span>
-        <h2>Point de départ, solution n°1</h2>
-        <p>Cliquez sur l'encart bleu et écrivez une adresse.</p>
-      </article>
-      <article class="step" data-target=".m-start .pick-btn" data-mode="loop" data-pins="1" data-routes="0" data-page="3">
-        <span class="kicker">Page 3 · Mode « boucle »</span>
-        <h2>Point de départ, solution n°2</h2>
-        <p>Cliquez sur le pin, puis sélectionnez un endroit sur la carte.</p>
-      </article>
-
-      <article class="step" data-target=".encart" data-mode="ab" data-pins="0" data-routes="0" data-page="4">
-        <span class="kicker">Page 4 · Mode « Départ → Arrivé »</span>
-        <h2>Si vous sélectionnez « Départ → Arrivé »</h2>
-        <p>Vous devez choisir le point de départ ainsi que le point d'arrivée.</p>
-      </article>
-      <article class="step" data-target=".m-end" data-mode="ab" data-pins="2" data-routes="0" data-page="4">
-        <span class="kicker">Page 4 · Mode « Départ → Arrivé »</span>
-        <h2>Les mêmes solutions s'appliquent</h2>
-        <p>Écrire une adresse dans l'encart bleu, ou cliquer sur le pin et choisir un lieu sur la carte.</p>
-      </article>
-
-      <article class="step" data-target=".m-map" data-mode="ab" data-pins="2" data-routes="1" data-active="" data-page="5">
-        <span class="kicker">Page 5 · Les résultats</span>
-        <h2>Tous les itinéraires apparaissent</h2>
-      </article>
-      <article class="step" data-target=".m-bar" data-mode="ab" data-pins="2" data-routes="1" data-active="vegetation" data-page="5">
-        <span class="kicker">Page 5 · Les résultats</span>
-        <h2>Cliquez sur un itinéraire</h2>
-        <p>En bas, pour le mettre en évidence. Des informations précises apparaissent alors.</p>
-      </article>
-      <article class="step" data-target=".m-env" data-mode="ab" data-pins="2" data-routes="1" data-active="vegetation" data-page="5">
-        <span class="kicker">Page 5 · Les résultats</span>
-        <h2>Le type d'environnement le long de l'itinéraire</h2>
-        <p>Et la composition de l'itinéraire.</p>
-      </article>
-      <article class="step" data-target=".m-health" data-mode="ab" data-pins="2" data-routes="1" data-active="vegetation" data-page="5">
-        <span class="kicker">Page 5 · Les résultats</span>
-        <h2>Des informations santé</h2>
-        <p>Dépense énergétique estimée sur votre trajet.</p>
-      </article>
-      <div class="step-end"><a class="btn-blue" href="#pages">Accéder au calculateur ↓</a></div>
-    </div>
-
-    <!-- ─── Colonne droite collante : extrait zoomé de la page calculateur (copie statique, sans id) ─── -->
-    <div class="stage">
-      <div class="badge">Page <b class="badge-n">2</b> / 6</div>
-      <div class="viewport">
-        <div class="world">
-          <div class="mock page-calc" data-mode="ab" aria-hidden="true" inert>
-            <aside class="panel">
-              <div class="panel-top-actions">
-                <button type="button" class="btn-blue btn-home" tabindex="-1">Accueil</button>
-                <button type="button" class="btn-blue btn-export m-export" tabindex="-1" disabled>
-                  <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M5 20h14v-2H5v2zm8-17h-2v9.17l-3.59-3.58L6 10l6 6 6-6-1.41-1.41L13 12.17V3z"/></svg>
-                  Exporter GPX
-                </button>
-              </div>
-              <div class="panel-block m-type">
-                <span class="panel-title">Type d'itinéraire</span>
-                <div class="seg">
-                  <button type="button" class="seg-btn m-loop" tabindex="-1">Boucle</button>
-                  <button type="button" class="seg-btn m-ab active" tabindex="-1">Départ → Arrivé</button>
-                </div>
-              </div>
-              <div class="encart" data-mode="ab">
-                <div class="encart-block loop-only m-dist">
-                  <span class="panel-title">Distance de la boucle</span>
-                  <div class="slider-row">
-                    <div class="slider-wrap">
-                      <input type="range" class="slider" min="2" max="15" step="any" value="5" tabindex="-1">
-                      <div class="slider-ticks"><span>2 km</span><span>15 km</span></div>
-                    </div>
-                    <span class="slider-value">5 km</span>
-                  </div>
-                </div>
-                <div class="encart-block ab-only m-detour">
-                  <span class="panel-title">Pourcentage de détour</span>
-                  <div class="detour-row">
-                    <button type="button" class="toggle-switch" role="switch" aria-checked="false" tabindex="-1"><span class="toggle-thumb" aria-hidden="true"></span></button>
-                    <div class="slider-wrap">
-                      <input type="range" class="slider" min="10" max="100" step="1" value="30" disabled tabindex="-1">
-                      <div class="slider-ticks"><span>10 %</span><span>100 %</span></div>
-                    </div>
-                    <span class="slider-value">Auto</span>
-                  </div>
-                </div>
-                <div class="encart-block m-start">
-                  <span class="panel-title">Point de départ</span>
-                  <div class="search-row">
-                    <div class="search-field"><input type="text" class="search-input" placeholder="Choisissez un point de départ" tabindex="-1"></div>
-                    <button type="button" class="pick-btn" tabindex="-1"><svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M12 2a7 7 0 0 0-7 7c0 5.25 7 13 7 13s7-7.75 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/></svg></button>
-                  </div>
-                </div>
-                <div class="encart-block ab-only m-end">
-                  <span class="panel-title">Destination</span>
-                  <div class="search-row">
-                    <div class="search-field"><input type="text" class="search-input" placeholder="Choisissez une destination" tabindex="-1"></div>
-                    <button type="button" class="pick-btn" tabindex="-1"><svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M12 2a7 7 0 0 0-7 7c0 5.25 7 13 7 13s7-7.75 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/></svg></button>
-                  </div>
-                </div>
-              </div>
-              <div class="env-section m-env" hidden>
-                <div class="panel-block">
-                  <span class="panel-title">Type d'environnement le long de l'itinéraire</span>
-                  <div class="env-bar"><span class="seg-vert" style="flex:3"></span><span class="seg-blanc" style="flex:1"></span><span class="seg-vert" style="flex:4"></span><span class="seg-gris" style="flex:1"></span><span class="seg-vert" style="flex:3"></span><span class="seg-blanc" style="flex:1"></span></div>
-                  <div class="env-scale"><span>0 km</span><span>13,9 km</span></div>
-                </div>
-                <div class="panel-block">
-                  <span class="panel-title">Composition des classes de tronçons de l'itinéraire</span>
-                  <div class="treemap"><div class="tm-row" style="flex:47"><div class="tm-cell tm-veg" style="flex:1">Végétation<strong>47 %</strong></div></div><div class="tm-row" style="flex:53"><div class="tm-cell tm-urbain" style="flex:1">Urbain<strong>53 %</strong></div></div></div>
-                </div>
-              </div>
-              <div class="health m-health">
-                <span class="panel-title">Information santé :</span>
-                <p class="m-kcal">Sélectionnez un itinéraire pour estimer votre dépense.</p>
-              </div>
-            </aside>
-
-            <main class="main">
-              <h2 class="calc-title">Calculateur par apprentissage IA quantique d'itinéraire en reconnection avec la nature</h2>
-              <div class="map-wrapper m-map">
-                <div class="map-img"></div>
-                <svg class="routes" viewBox="0 0 100 60" preserveAspectRatio="none">
-                  <path class="route r-rap" d="M22 40 L50 30 L78 18"/>
-                  <path class="route r-eau" d="M22 40 C28 25,50 22,60 12 S74 14,78 18"/>
-                  <path class="route r-veg" d="M22 40 C30 52,45 48,52 36 S68 14,78 18"/>
-                </svg>
-                <span class="pin pin-a"></span><span class="pin pin-b"></span>
-                <div class="legend">
-                  <div class="legend-row"><span class="legend-swatch sw-veg"></span>Itinéraire végétation</div>
-                  <div class="legend-row"><span class="legend-swatch sw-eau"></span>Itinéraire eau</div>
-                  <div class="legend-row"><span class="legend-swatch sw-urbain"></span>Itinéraire urbain</div>
-                </div>
-              </div>
-              <div class="itineraires-bar m-bar">
-                <button type="button" class="itin-btn itin-vegetation" data-r="vegetation" tabindex="-1">Itinéraire végétation<small>Place le départ et la destination</small></button>
-                <button type="button" class="itin-btn itin-eau" data-r="eau" tabindex="-1">Itinéraire eau<small>Données eau à venir</small></button>
-                <button type="button" class="itin-btn itin-rapide" data-r="rapide" tabindex="-1">Itinéraire rapide<small>Place le départ et la destination</small></button>
-                <button type="button" class="itin-btn itin-vegeeau m-vegeeau" data-r="vegeeau" tabindex="-1">Itinéraire végé &amp; eau<small>Place le point de départ</small></button>
-              </div>
-            </main>
-          </div>
-          <div class="frame"></div>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- ═══════════════ PAGE 6 : CALCULATEUR EXISTANT (inchangé) ═══════════════ -->
+  <!-- ═══════════════ PAGE 2 : CALCULATEUR ═══════════════ -->
   <div class="pages show-calc" id="pages">
     <div class="pages-inner">
 
