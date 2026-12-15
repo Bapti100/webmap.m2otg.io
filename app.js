@@ -23,11 +23,12 @@ const GRAPH_OPTIONS = {
 const MARKER_COLORS = { depart: "#4D7C0F", arrivee: "#ABA549" };
 
 // Couleur du tracé selon le type d'itinéraire choisi (même teinte que les boutons)
-const ROUTE_COLORS = { vegetation: "#378042", eau: "#11BCF2", rapide: "#3a3d47" };   // A → B
+const ROUTE_COLORS = { vegetation: "#378042", eau: "#11BCF2", bruit: "#8E44AD", rapide: "#3a3d47" };   // A → B
 
-// Couleurs des itinéraires : 1er / 2e / 3e « végétation », 1er / 2e / 3e « eau », 1er / 2e / 3e « végé & eau »
+// Couleurs des itinéraires : 1er / 2e / 3e « végétation », « eau », « calme (bruit) », « végé & eau »
 const VEG_COLORS     = ["#378042", "#16701E", "#055E0C"];
 const EAU_COLORS     = ["#11BCF2", "#78E1FF", "#007296"];
+const BRUIT_COLORS   = ["#8E44AD", "#B370CF", "#5B2C6F"];
 const VEGEEAU_COLORS = ["#F2E3A0", "#C7B767", "#D6B920"];
 
 // loops.js est chargé ici : pas besoin de modifier index.html
@@ -36,7 +37,7 @@ if (typeof Loops === "undefined") {
     sc.src = "loops.js";
     document.head.appendChild(sc);
 }
-// Mode boucle : 3 boutons (végétation, eau, végé & eau) avec un menu de 3 boucles chacun ; A → B : 3 boutons.
+// Mode boucle : 4 boutons (végétation, eau, calme, végé & eau) avec menu de 3 boucles ; A → B : 4 boutons (végétation, eau, calme, rapide).
 // Style ajouté ici pour ne pas toucher au CSS.
 {
     const st = document.createElement("style");
@@ -57,8 +58,8 @@ if (typeof Loops === "undefined") {
             background: transparent; border: 2px solid transparent; border-radius: 999px; cursor: pointer;
         }
         .itin-menu button:hover { background: #F0EECF; }
-        .itin-menu button.active { border-color: var(--sw, #4D7C0F); background: #F7F7F4; font-weight: 700; }
-        .itin-menu .dot { flex: 0 0 14px; height: 14px; border-radius: 50%; background: var(--sw, #4D7C0F); }
+        .itin-menu button.active { border-color: var(--sw, #8B9E8A); background: #F7F7F4; font-weight: 700; }
+        .itin-menu .dot { flex: 0 0 14px; height: 14px; border-radius: 50%; background: var(--sw, #8B9E8A); }
         .itin-menu small { display: block; font-size: 0.68rem; font-weight: 400; color: #7a7d86; }`;
     document.head.appendChild(st);
 }
@@ -330,12 +331,24 @@ function addItineraryLayers() {
 // ─── CLICS SUR LA CARTE : pointage ou popup ────────────────────────────────────
 
 function setupMapClicks() {
-    const clickable = ["routes-roads", "routes-chemins"];
+    const itinLayers = ["itineraire-line", "itineraire-casing", "itineraire-line-off", "itineraire-casing-off"];
+    const clickable  = ["routes-roads", "routes-chemins"];
 
     map.on("click", e => {
         if (pick.mode) { handlePick(e.lngLat); return; }
 
         const box = [[e.point.x - 5, e.point.y - 5], [e.point.x + 5, e.point.y + 5]];
+        const itinHits = map.queryRenderedFeatures(box, { layers: itinLayers });
+        if (itinHits.length && result) {
+            const hit = itinHits.find(f => f.properties.group !== state.selected || Number(f.properties.idx) !== state.variant) || itinHits[0];
+            const g = hit.properties.group;
+            const i = Number(hit.properties.idx) || 0;
+            if (g && groupAlts(g).length) {
+                if (state.selected !== g || state.variant !== i) activateGroup(g, i, false);
+                return;
+            }
+        }
+
         const features = map.queryRenderedFeatures(box, { layers: clickable });
         if (!features.length) return;
 
@@ -345,9 +358,11 @@ function setupMapClicks() {
             .addTo(map);
     });
 
-    clickable.forEach(layer => {
-        map.on("mouseenter", layer, () => { if (!pick.mode) map.getCanvas().style.cursor = "pointer"; });
-        map.on("mouseleave", layer, () => { if (!pick.mode) map.getCanvas().style.cursor = ""; });
+    map.on("mousemove", e => {
+        if (pick.mode) return;
+        const box = [[e.point.x - 5, e.point.y - 5], [e.point.x + 5, e.point.y + 5]];
+        const over = map.queryRenderedFeatures(box, { layers: [...itinLayers, ...clickable] }).length > 0;
+        map.getCanvas().style.cursor = over ? "pointer" : "";
     });
 }
 
@@ -530,11 +545,30 @@ function applyPoint(kind, snap, label) {
     const node = graph.nodes[snap.node];
     pick.nodes[kind] = snap.node;
 
-    pick.markers[kind]?.remove();
-    pick.markers[kind] = new maplibregl.Marker({ color: MARKER_COLORS[kind] })
-        .setLngLat([node.lon, node.lat])
-        .addTo(map);
-    if (kind === "arrivee" && state.mode === "loop") pick.markers[kind].getElement().style.display = "none";
+    if (!pick.markers[kind]) {
+        const marker = new maplibregl.Marker({ color: MARKER_COLORS[kind], draggable: true })
+            .setLngLat([node.lon, node.lat])
+            .addTo(map);
+        marker.getElement().title = "Glisser pour déplacer ce point";
+        marker.on("dragstart", () => {
+            if (pick.mode) stopPick();
+            closeMenu();
+        });
+        marker.on("dragend", () => {
+            const { lng, lat } = marker.getLngLat();
+            const newSnap = snapOrWarn(lng, lat);
+            if (!newSnap) {
+                const prev = graph.nodes[pick.nodes[kind]];
+                if (prev) marker.setLngLat([prev.lon, prev.lat]);
+                return;
+            }
+            applyPoint(kind, newSnap, null);
+        });
+        pick.markers[kind] = marker;
+    } else {
+        pick.markers[kind].setLngLat([node.lon, node.lat]);
+    }
+    if (kind === "arrivee") pick.markers[kind].getElement().style.display = state.mode === "ab" ? "" : "none";
 
     $(PICK_UI[kind].input).value = label || `${node.lat.toFixed(5)}, ${node.lon.toFixed(5)}`;
 
@@ -708,6 +742,7 @@ function computeLoopIfReady() {
             groups: {
                 vegetation: loops.vegetations.map((route, i) => ({ route, color: VEG_COLORS[i], label: `Boucle végétation ${i + 1}` })),
                 eau:        loops.waters.map((route, i) => ({ route, color: EAU_COLORS[i], label: `Boucle eau ${i + 1}` })),
+                bruit:      (loops.noises || []).map((route, i) => ({ route, color: BRUIT_COLORS[i], label: `Boucle calme ${i + 1}` })),
                 vegeeau:    loops.vegeWaters.map((route, i) => ({ route, color: VEGEEAU_COLORS[i], label: `Boucle végé & eau ${i + 1}` })),
                 rapide:     []
             }
@@ -738,12 +773,13 @@ function computeIfReady() {
         return;
     }
 
-    // A → B : le meilleur itinéraire végétation, le meilleur « eau » (si la donnée existe) et le plus rapide
+    // A → B : végétation, eau (si présente), calme (si données bruit) et le plus rapide
     result = {
         loop: false,
         groups: {
             vegetation: [{ route: res.vegetation, color: ROUTE_COLORS.vegetation, label: "Végétation" }],
             eau:        res.water ? [{ route: res.water, color: ROUTE_COLORS.eau, label: "Eau" }] : [],
+            bruit:      res.noise ? [{ route: res.noise, color: ROUTE_COLORS.bruit, label: "Moins de bruit" }] : [],
             vegeeau:    [],
             rapide:     [{ route: res.fastest, color: ROUTE_COLORS.rapide, label: "Le plus rapide" }]
         }
@@ -770,6 +806,7 @@ function computeDetourIfReady(depart, arrivee, km) {
             groups: {
                 vegetation: [{ route: d.vegetation, color: ROUTE_COLORS.vegetation, label: "Végétation" + plus(d.vegetation) }],
                 eau:        d.water ? [{ route: d.water, color: ROUTE_COLORS.eau, label: "Eau" + plus(d.water) }] : [],
+                bruit:      d.noise ? [{ route: d.noise, color: ROUTE_COLORS.bruit, label: "Moins de bruit" + plus(d.noise) }] : [],
                 vegeeau:    [],
                 rapide:     [{ route: d.fastest, color: ROUTE_COLORS.rapide, label: "Le plus rapide" }]
             }
@@ -813,11 +850,14 @@ function clearRoutes() {
     resetSelectionUI();
 
     const idle = state.mode === "loop" ? "Place le point de départ" : "Place le départ et la destination";
-    ["vegetation", "eau", "rapide", "vegeeau"].forEach(type => {
+    ["vegetation", "eau", "bruit", "rapide", "vegeeau"].forEach(type => {
         const btn = $(`btn-itin-${type}`);
         btn.disabled = true;
         btn.querySelector("small").textContent = ((type === "eau" || type === "vegeeau") && !(graph && graph.hasWater))
-            ? "Données eau à venir" : idle;
+            ? "Données eau à venir"
+            : (type === "bruit" && !(graph && graph.hasNoise))
+            ? "Données bruit à venir"
+            : idle;
     });
 }
 
@@ -826,7 +866,7 @@ function clearRoutes() {
 function setupItineraryButtons() {
     $("btn-itin-vegetation").closest(".itineraires-bar").dataset.mode = state.mode;
 
-    ["vegetation", "eau", "rapide", "vegeeau"].forEach(g => {
+    ["vegetation", "eau", "bruit", "rapide", "vegeeau"].forEach(g => {
         $(`btn-itin-${g}`).addEventListener("click", () => {
             if (!result || !groupAlts(g).length) return;
             if (state.selected !== g) activateGroup(g, 0, true);   // 1er clic : on met ce groupe en avant (+ menu en mode boucle)
@@ -845,9 +885,10 @@ const kmText     = m => (m / 1000).toFixed(1).replace(".", ",") + " km";
 const pctVege    = r => Math.round((r.classScoreVege ?? r.score) * 100) + " % de végétation";
 const pctEau     = r => Math.round((r.classScoreEau ?? r.scoreEau) * 100) + " % d'eau";
 const pctVegeEau = r => `${Math.round((r.classScoreVege ?? r.score) * 100)} % végé · ${Math.round((r.classScoreEau ?? r.scoreEau ?? 0) * 100)} % eau`;
+const dbText     = r => (r.avgBruit ?? 0).toFixed(1).replace(".", ",") + " dB moy.";
 
 function updateItineraryButtons(res) {
-    const info = (g, pct) => {
+    const info = (g, metric) => {
         const alts = groupAlts(g);
         const btn = $(`btn-itin-${g}`);
         if (!alts.length) {
@@ -857,15 +898,18 @@ function updateItineraryButtons(res) {
                 btn.querySelector("small").textContent = (graph && graph.hasWater)
                     ? "Pas d'eau à proximité (0 %)"
                     : "Données eau à venir";
+            } else if (g === "bruit") {
+                btn.querySelector("small").textContent = "Données bruit à venir";
             }
             return;
         }
         const n = alts.length;
         const r = alts[0].route;
-        setButtonInfo(g, `${kmText(r.length)} · ${pct(r)}` + (res.loop ? ` · ${n} boucle${n > 1 ? "s" : ""}` : ""));
+        setButtonInfo(g, `${kmText(r.length)} · ${metric(r)}` + (res.loop ? ` · ${n} boucle${n > 1 ? "s" : ""}` : ""));
     };
     info("vegetation", pctVege);
     info("eau", pctEau);
+    info("bruit", dbText);
     info("rapide", pctVege);
     info("vegeeau", pctVegeEau);
 }
@@ -895,7 +939,7 @@ function renderMenu(group) {
     const menu = getMenu();
     menu.dataset.group = group;
     menu.innerHTML = "";
-    const pct = group === "eau" ? pctEau : group === "vegeeau" ? pctVegeEau : pctVege;
+    const pct = group === "eau" ? pctEau : group === "vegeeau" ? pctVegeEau : group === "bruit" ? dbText : pctVege;
     groupAlts(group).forEach((alt, i) => {
         const on = state.selected === group && i === state.variant;
         const b = document.createElement("button");
@@ -935,7 +979,7 @@ function activateGroup(group, index, withMenu) {
 
     const route = alts[state.variant].route;
     showRoutes(group, state.variant, true);
-    updateEnvironment(group, route);
+    if (group !== "bruit") updateEnvironment(group, route);
     updateHealth(route);
     updateExportButton();
     if (result.loop) { renderMenu(group); if (withMenu) openMenu(group); }
@@ -953,7 +997,7 @@ function shownItems(selGroup) {
     const items = [];
     const add = (g, i) => items.push({ group: g, idx: i, alt: groupAlts(g)[i] });
     if (result.loop && selGroup) groupAlts(selGroup).forEach((_, i) => add(selGroup, i));
-    else ["vegetation", "eau", "rapide", "vegeeau"].forEach(g => { if (groupAlts(g).length) add(g, 0); });
+    else ["vegetation", "eau", "bruit", "rapide", "vegeeau"].forEach(g => { if (groupAlts(g).length) add(g, 0); });
     return items;
 }
 
@@ -968,7 +1012,12 @@ function showRoutes(selGroup, selIdx, animate) {
         type: "FeatureCollection",
         features: items.map(it => ({
             type: "Feature",
-            properties: { color: it.alt.color, active: selGroup === null || isSel(it) },
+            properties: {
+                color: it.alt.color,
+                active: selGroup === null || isSel(it),
+                group: it.group,
+                idx: it.idx
+            },
             geometry: { type: "LineString", coordinates: (partial && isSel(it)) ? partial : it.alt.route.coords }
         })).filter(f => f.geometry.coordinates.length >= 2)
     });
@@ -1156,6 +1205,7 @@ function buildGpx(item) {
     const eauPct = Math.round((route.classScoreEau ?? route.scoreEau ?? 0) * 100);
     const parts = [`Distance : ${km} km`, `Végétation : ${vegPct} %`];
     if (eauPct > 0) parts.push(`Eau : ${eauPct} %`);
+    if (state.selected === "bruit" || route.avgBruit > 0) parts.push(`Bruit moyen : ${dbText(route)}`);
     const desc = parts.join(" · ");
     const time = new Date().toISOString();
 
