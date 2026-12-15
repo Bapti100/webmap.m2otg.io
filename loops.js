@@ -300,8 +300,16 @@
         return { archive, pool: [...pool.values()], iterations, timedOut, ms: now() - t0, nEdgesG: seenEdge.size };
     }
 
-    // Score d'une marche : Σ surface / Σ aire pour « vege » ou « eau »
+    // Score d'une marche : Σ surface / Σ aire pour « vege » / « eau », ou moyenne pondérée de bruit_max pour « bruit »
     function scoreCrit(graph, c, crit) {
+        if (crit === "bruit") {
+            let L = 0, b = 0;
+            for (const id of c.walk.edges) {
+                const e = graph.edges[id];
+                L += e.length; b += e.bruitMax * e.length;
+            }
+            return L > 0 ? b / L : 0;
+        }
         let a = 0, s = 0;
         for (const id of c.walk.edges) {
             const e = graph.edges[id];
@@ -421,7 +429,7 @@
             if (!cands.length) cands = res.pool.filter(c => c.f1 <= 2 * tol);          // on élargit la fenêtre
             if (!cands.length) cands = [res.archive.slice().sort((a, b) => a.f1 - b.f1 || a.f2 - b.f2)[0]];
             const best = cands.map(c => ({ c, sc: scoreCrit(graph, c, crit) }))
-                              .sort((x, y) => y.sc - x.sc || x.c.f2 - y.c.f2)[0].c;
+                              .sort((x, y) => (crit === "bruit" ? x.sc - y.sc : y.sc - x.sc) || x.c.f2 - y.c.f2)[0].c;
             const r = Routing.makeRoute(graph, src, best.walk.edges);
             r.f1 = best.f1; r.f2 = best.f2; r.detour = r.length - fastest.length;
             stats[crit] = { nStart: starts.length, nEvaluated: res.pool.length, nCandidates: cands.length, iterations: res.iterations, timedOut: res.timedOut };
@@ -431,8 +439,9 @@
         const vegetation = solve("vege");
         const rawWater = graph.hasWater ? solve("eau") : null;
         const water = Routing.hasWaterRoute(rawWater) ? rawWater : null;
+        const noise = graph.hasNoise ? solve("bruit") : null;
         stats.ms = now() - t0;
-        return { fastest, target: T, tolerance: tol, vegetation, water, stats };
+        return { fastest, target: T, tolerance: tol, vegetation, water, noise, stats };
     }
 
     // ─── 4) Point d'entrée ─────────────────────────────────────────────────────
@@ -486,6 +495,9 @@
             const ranked = crit === "vegeeau"
                 ? cands.map(c => ({ c, sc: costVegeEau(c) }))
                     .sort((x, y) => x.sc - y.sc || x.c.f2 - y.c.f2).map(r => r.c)
+                : crit === "bruit"
+                ? cands.map(c => ({ c, sc: score(c, crit) }))
+                    .sort((x, y) => x.sc - y.sc || x.c.f2 - y.c.f2).map(r => r.c)
                 : cands.map(c => ({ c, sc: score(c, crit) }))
                     .sort((x, y) => y.sc - x.sc || x.c.f2 - y.c.f2).map(r => r.c);
             const chosen = [];
@@ -504,9 +516,10 @@
         const vegetations = top3("vege");
         const waters = graph.hasWater ? top3("eau").filter(Routing.hasWaterRoute) : [];
         const vegeWaters = (graph.hasWater && waters.length) ? top3("vegeeau").filter(Routing.hasWaterRoute) : [];
+        const noises = graph.hasNoise ? top3("bruit") : [];
         const vegetation = vegetations[0];
         return {
-            best, vegetation, vegetation2: vegetations[1] || null, vegetations, waters, vegeWaters,
+            best, vegetation, vegetation2: vegetations[1] || null, vegetations, waters, vegeWaters, noises,
             sameRoute: best.key === vegetation.key,
             archive: res.archive.map(c => ({ f1: c.f1, f2: c.f2, L: c.L })),
             stats: {
