@@ -132,9 +132,10 @@
             part = Math.min(1, Math.max(0, part));
             const surface = Number.isFinite(p.surface_vege) ? +p.surface_vege : part * aire;
             const vege    = p.classe ? p.classe === "vege" : part >= SEUIL_VEGE;
-            const eauCls  = p.classe_eau ? String(p.classe_eau).trim().toLowerCase() === "eau" : false;
             const rawClass = p.classe_general ? String(p.classe_general).trim().toLowerCase() : "";
-            const classeGeneral = rawClass || (vege && eauCls ? "vegeeau" : vege ? "vege" : eauCls ? "eau" : "autre");
+            const isVegeCls = p.classe ? String(p.classe).trim().toLowerCase() === "vege" : vege;
+            const isEauCls  = p.classe_eau ? String(p.classe_eau).trim().toLowerCase() === "eau" : false;
+            const classeGeneral = rawClass || (isVegeCls && isEauCls ? "vegeeau" : isVegeCls ? "vege" : isEauCls ? "eau" : "autre");
 
             // Eau (optionnel, quand la couche existera) : champs « part_eau » et/ou « surface_eau »
             const hasEauField = Number.isFinite(p.part_eau) || Number.isFinite(p.surface_eau);
@@ -195,7 +196,7 @@ const edgeCost = (e, mu, crit) => crit === "vegeeau"
     : e.length * (1 + mu * (1 - (crit === "eau" ? e.partEau : e.part)));
 
     function makeRoute(graph, src, edgeIds) {
-        let cur = src, length = 0, aire = 0, surface = 0, surfaceEau = 0;
+        let cur = src, length = 0, aire = 0, surface = 0, surfaceEau = 0, lenVege = 0, lenEau = 0;
         const coords = [], steps = [];
         for (const id of edgeIds) {
             const e = graph.edges[id];
@@ -204,14 +205,22 @@ const edgeCost = (e, mu, crit) => crit === "vegeeau"
             for (let i = coords.length ? 1 : 0; i < c.length; i++) coords.push(c[i]);
             cur = forward ? e.v : e.u;
             length += e.length; aire += e.aire; surface += e.surface; surfaceEau += e.surfaceEau;
+            if (e.classeGeneral === "vege" || e.classeGeneral === "vegeeau") lenVege += e.length;
+            if (e.classeGeneral === "eau"  || e.classeGeneral === "vegeeau") lenEau  += e.length;
             steps.push({ id, length: e.length, vege: e.vege, classeGeneral: e.classeGeneral });
         }
         return {
             steps, coords, length, aire, surface,
             score: aire > 0 ? surface / aire : 0,      // Σ surface_vege / Σ aire
             scoreEau: aire > 0 ? surfaceEau / aire : 0,
+            classScoreVege: length > 0 ? lenVege / length : 0,
+            classScoreEau: length > 0 ? lenEau / length : 0,
             key: edgeIds.join("-")
         };
+    }
+
+    function hasWaterRoute(route) {
+        return Boolean(route && Math.round((route.classScoreEau || 0) * 100) > 0);
     }
 
     function dijkstra(graph, src, dst, mu, crit) {
@@ -291,22 +300,6 @@ const edgeCost = (e, mu, crit) => crit === "vegeeau"
         return alternatives;
     }
 
-    function routeClassShare(route, classes) {
-        const set = new Set(classes);
-        let match = 0, total = 0;
-        for (const s of (route && route.steps) || []) {
-            const len = s.length || 0;
-            total += len;
-            if (set.has(s.classeGeneral)) match += len;
-        }
-        return total > 0 ? match / total : 0;
-    }
-
-    function hasWaterInRoute(route) {
-        if (!route) return false;
-        return Math.round(routeClassShare(route, ["eau", "vegeeau"]) * 100) > 0;
-    }
-
     function computeRoutes(graph, src, dst, opts = {}) {
         const fastest = dijkstra(graph, src, dst, 0);
         if (!fastest) return null;
@@ -316,7 +309,7 @@ const edgeCost = (e, mu, crit) => crit === "vegeeau"
 
         const alternatives = bestAlternatives(graph, src, dst, "vege", fastest, budget);
         const waterAlternatives = graph.hasWater
-            ? bestAlternatives(graph, src, dst, "eau", fastest, budget).filter(hasWaterInRoute)
+            ? bestAlternatives(graph, src, dst, "eau", fastest, budget).filter(hasWaterRoute)
             : [];
 
         return {
@@ -328,10 +321,7 @@ const edgeCost = (e, mu, crit) => crit === "vegeeau"
         };
     }
 
-    const api = {
-        buildGraph, snapToNode, computeRoutes, dijkstra, tolerance,
-        makeRoute, edgeCost, routeClassShare, hasWaterInRoute, MinHeap, SEUIL_VEGE
-    };
+    const api = { buildGraph, snapToNode, computeRoutes, dijkstra, tolerance, makeRoute, hasWaterRoute, edgeCost, MinHeap, SEUIL_VEGE };
     if (typeof module !== "undefined" && module.exports) module.exports = api;
     else root.Routing = api;
 
