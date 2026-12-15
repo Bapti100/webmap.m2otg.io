@@ -3,8 +3,7 @@
 const DATA_DIR = "./donee_emprise/";
 const FILES = {
     // Export du Colab (sortie/troncons_classes.geojson) à copier dans donee_emprise
-    troncons:   DATA_DIR + "troncons_classes.geojson",
-    vegetation: DATA_DIR + "vege_haute_emprise.geojson"
+    troncons: DATA_DIR + "troncons_classes.geojson"
 };
 
 // Vue par défaut (Strasbourg) : remplacée par l'emprise des données une fois chargées
@@ -225,13 +224,9 @@ async function fetchGeoJSON(url) {
 
 async function loadData() {
     try {
-        const [troncons, vegetation] = await Promise.all([
-            fetchGeoJSON(FILES.troncons),
-            fetchGeoJSON(FILES.vegetation)
-        ]);
+        const troncons = await fetchGeoJSON(FILES.troncons);
 
-        warnIfNotWGS84(troncons,   "tronçons");
-        warnIfNotWGS84(vegetation, "végétation");
+        warnIfNotWGS84(troncons, "tronçons");
 
         graph = Routing.buildGraph(troncons, GRAPH_OPTIONS);
         const stats = `Réseau chargé : ${graph.edges.length} tronçons, ${graph.nodes.length} nœuds ` +
@@ -239,10 +234,8 @@ async function loadData() {
         console.info(stats);
         $("data-stats").textContent = stats;
 
-        map.addSource("vegetation", { type: "geojson", data: vegetation });
-        map.addSource("routes",     { type: "geojson", data: troncons });
+        map.addSource("routes", { type: "geojson", data: troncons });
 
-        addVegetationLayers();
         addRoutesLayers();
         addItineraryLayers();
         setupMapClicks();
@@ -250,12 +243,12 @@ async function loadData() {
         // Applique l'état des cases cochées avant le chargement
         document.querySelectorAll("#dialog-data input[data-layers]").forEach(applyLayerToggle);
 
-        fitToData(troncons, vegetation);
+        fitToData(troncons);
     } catch (error) {
         console.error("Erreur de chargement des données :", error);
         showMapMessage(
             "Impossible de charger les données. " +
-            "Vérifie que « troncons_classes.geojson » et « vege_haute_emprise.geojson » sont dans « donee_emprise » " +
+            "Vérifie que « troncons_classes.geojson » est dans « donee_emprise » " +
             "et que la page est ouverte via un serveur local (ex. : python -m http.server) " +
             "et non en double-cliquant sur index.html."
         );
@@ -263,17 +256,6 @@ async function loadData() {
 }
 
 // ─── COUCHES ───────────────────────────────────────────────────────────────────
-
-function addVegetationLayers() {
-    map.addLayer({
-        id: "vegetation-fill", type: "fill", source: "vegetation",
-        paint: { "fill-color": "#A3D167", "fill-opacity": 0.55 }
-    });
-    map.addLayer({
-        id: "vegetation-outline", type: "line", source: "vegetation",
-        paint: { "line-color": "#284106", "line-width": 0.6, "line-opacity": 0.6 }
-    });
-}
 
 function addRoutesLayers() {
     const isChemin = ["==", ["get", "nature"], "Chemin"];
@@ -1238,10 +1220,10 @@ function emptyCollection() {
     return { type: "FeatureCollection", features: [] };
 }
 
-function fitToData(routes, vegetation) {
+function fitToData(routes) {
     try {
-        const source = routes.features?.length ? routes : vegetation;
-        const [minX, minY, maxX, maxY] = turf.bbox(source);
+        if (!routes?.features?.length) return;
+        const [minX, minY, maxX, maxY] = turf.bbox(routes);
         if ([minX, minY, maxX, maxY].every(Number.isFinite)) {
             map.fitBounds([[minX, minY], [maxX, maxY]], { padding: 40, duration: 0 });
         }
