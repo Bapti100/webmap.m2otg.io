@@ -9,17 +9,51 @@
     unlock();
     window.addEventListener("load", () => { unlock(); setTimeout(() => { unlock(); window.dispatchEvent(new Event("resize")); }, 300); });
 
-    function goCalc(smooth) {
-        unlock();
-        pages.scrollIntoView({ behavior: smooth ? "smooth" : "instant", block: "start" });
+    let lockTimer = null, returningHome = false;
+
+    function lockCalc() {
+        clearTimeout(lockTimer);
+        if (returningHome || document.documentElement.classList.contains("calc-locked")) return;
+        document.documentElement.classList.add("calc-locked");
+        document.body.classList.add("calc-locked");
+        window.scrollTo({ top: 0, behavior: "instant" });
+        window.dispatchEvent(new Event("resize"));
     }
 
-    // « Accueil » du calculateur : retour à la page de présentation
+    function goCalc(smooth) {
+        unlock();
+        returningHome = false;
+        clearTimeout(lockTimer);
+        if (!smooth || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+            lockCalc();
+            return;
+        }
+        pages.scrollIntoView({ behavior: "smooth", block: "start" });
+        lockTimer = setTimeout(lockCalc, 750);
+    }
+
+    window.addEventListener("scroll", () => {
+        if (returningHome) {
+            if (window.scrollY <= 2) returningHome = false;
+            return;
+        }
+        if (!document.documentElement.classList.contains("calc-locked") && pages.offsetTop > 0 && window.scrollY >= pages.offsetTop - 2) {
+            lockCalc();
+        }
+    }, { passive: true });
+
+    // « Accueil » du calculateur : seul moyen de revenir à la page de présentation
     document.addEventListener("click", e => {
         if (e.target.closest("#btn-home")) {
             e.stopImmediatePropagation();
             e.preventDefault();
-            window.scrollTo({ top: 0, behavior: "smooth" });
+            clearTimeout(lockTimer);
+            returningHome = true;
+            document.documentElement.classList.remove("calc-locked");
+            document.body.classList.remove("calc-locked");
+            window.scrollTo({ top: pages.offsetTop, behavior: "instant" });
+            requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: "smooth" }));
+            setTimeout(() => { returningHome = false; }, 900);
         }
     }, true);
 
@@ -32,13 +66,13 @@
         { target: ".map-wrapper", title: "La carte",
           text: "C’est ici qu’apparaîtront vos itinéraires. Déplacez-la, zoomez, ou cliquez dessus pour choisir un point. La légende en haut à droite rappelle les couleurs des tracés : végétation, eau, végé & eau et rapide." },
         { target: ".itineraires-bar", title: "Les itinéraires",
-          text: "Une fois vos points choisis, un bouton s’active pour chaque type d’itinéraire : le plus rapide, à proximité de la végétation, de l’eau, ou des deux. Cliquez sur l’un d’eux pour le mettre en évidence sur la carte." },
+          text: "Une fois vos points choisis, un bouton s’active pour chaque type d’itinéraire : le plus rapide, à proximité de la végétation, de l’eau, avec le moins de bruit, ou végé & eau. Cliquez sur un bouton ou sur un tracé pour le mettre en évidence." },
         { target: ".panel-top-actions", title: "Accueil et export",
           text: "« Accueil » vous ramène à la page de présentation. « Exporter GPX » devient disponible lorsqu’un itinéraire est sélectionné : vous pouvez l’emporter dans votre application de randonnée." },
         { target: ".seg", mode: "ab", title: "Le type d’itinéraire",
           text: "Choisissez « Départ → Arrivé » pour aller d’un point à un autre, ou « Boucle » pour revenir à votre point de départ." },
         { target: "#encart", mode: "ab", title: "Départ → Arrivé : vos deux points",
-          text: "Indiquez un point de départ et une destination. Deux solutions : cliquer dans l’encart vert et écrire une adresse, ou cliquer sur le pin puis sélectionner un endroit sur la carte." },
+          text: "Indiquez un point de départ et une destination. Deux solutions : écrire une adresse dans le champ de recherche, ou cliquer sur le pin puis choisir un endroit sur la carte (vous pouvez aussi déplacer les pins ensuite)." },
         { target: () => $("#detour-toggle").closest(".encart-block"), mode: "ab", title: "Le détour imposé",
           text: "Par défaut (« Auto »), le détour autorisé dépend de la distance. Activez l’interrupteur pour imposer vous-même, de 1 à 15 km, la distance en plus par rapport au chemin le plus court : l’itinéraire fera cette distance de plus (à 2 % près) et passera par le plus de nature possible." },
         { target: "#encart", mode: "loop", title: "Le mode boucle",
