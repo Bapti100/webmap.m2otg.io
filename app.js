@@ -399,10 +399,11 @@ function setupLoopSlider() {
     slider.addEventListener("change", triggerCompute);
 }
 
-function getDetourTolerance() {
+// Détour imposé (en km) quand l'interrupteur est actif ; null = automatique (tolérance dégressive)
+function getDetourKm() {
     const toggle = $("detour-toggle");
     if (!toggle || toggle.getAttribute("aria-checked") !== "true") return null;
-    return parseFloat($("detour-slider").value) / 100;
+    return parseFloat($("detour-slider").value);
 }
 
 function setupDetourControls() {
@@ -415,7 +416,7 @@ function setupDetourControls() {
     const syncUI = () => {
         const on = toggle.getAttribute("aria-checked") === "true";
         slider.disabled = !on;
-        valEl.textContent = on ? `${Math.round(parseFloat(slider.value))} %` : "Auto";
+        valEl.textContent = on ? `${Math.round(parseFloat(slider.value))} km` : "Auto";
     };
     syncUI();
 
@@ -430,7 +431,7 @@ function setupDetourControls() {
         syncUI();
         if (toggle.getAttribute("aria-checked") !== "true") return;
         clearTimeout(timer);
-        timer = setTimeout(() => { if (state.mode === "ab") computeIfReady(); }, 150);
+        timer = setTimeout(() => { if (state.mode === "ab") computeIfReady(); }, 400);   // calcul plus lourd qu'en mode auto
     });
     slider.addEventListener("change", () => {
         clearTimeout(timer);
@@ -696,8 +697,10 @@ function computeIfReady() {
         return;
     }
 
-    const tol = getDetourTolerance();
-    const res = Routing.computeRoutes(graph, depart, arrivee, tol !== null ? { tolerance: tol } : {});
+    const detourKm = getDetourKm();
+    if (detourKm !== null) { computeDetourIfReady(depart, arrivee, detourKm); return; }
+
+    const res = Routing.computeRoutes(graph, depart, arrivee);
     if (!res) {
         result = null;
         clearRoutes();
@@ -716,6 +719,37 @@ function computeIfReady() {
         }
     };
     afterCompute();
+}
+
+// Détour imposé : l'itinéraire végétation (et eau) fait « plus court + N km » (± 2 %), avec le maximum de végétation (voir loops.js)
+let detourToken = 0, detourPending = false;
+function computeDetourIfReady(depart, arrivee, km) {
+    if (typeof Loops === "undefined") { showMapMessage("loops.js n'est pas chargé.", 4000); return; }
+    const token = ++detourToken;
+    detourPending = true;
+    showMapMessage("Calcul de l'itinéraire avec détour…", 0, true);
+    setTimeout(() => {                                    // laisse le navigateur afficher le message
+        if (token !== detourToken) return;                // un choix plus récent a pris le relais
+        detourPending = false;
+        const d = Loops.computeDetour(graph, depart, arrivee, km * 1000);
+        if (!d) { result = null; clearRoutes(); showMapMessage("Aucun chemin entre ces deux points dans le réseau chargé.", 4000); return; }
+        console.info("Détour imposé :", d.stats);
+        const plus = r => ` (+${kmText(r.detour)})`;
+        result = {
+            loop: false,
+            groups: {
+                vegetation: [{ route: d.vegetation, color: ROUTE_COLORS.vegetation, label: "Végétation" + plus(d.vegetation) }],
+                eau:        d.water ? [{ route: d.water, color: ROUTE_COLORS.eau, label: "Eau" + plus(d.water) }] : [],
+                vegeeau:    [],
+                rapide:     [{ route: d.fastest, color: ROUTE_COLORS.rapide, label: "Le plus rapide" }]
+            }
+        };
+        afterCompute();
+        const got = d.vegetation.detour;
+        if (Math.abs(got - km * 1000) > d.tolerance) {
+            showMapMessage(`Détour obtenu : +${kmText(got)} (demandé : ${km} km). Le réseau ne permet pas mieux ici.`, 5000);
+        } else hideMapMessage();
+    }, 30);
 }
 
 function resetSelectionUI() {
@@ -742,6 +776,8 @@ const groupAlts = g => (result && result.groups[g]) || [];
 
 function clearRoutes() {
     result = null;
+    detourToken++;                                    // annule un calcul de détour en attente
+    if (detourPending) { detourPending = false; hideMapMessage(); }
     animationId++;                                    // interrompt une animation en cours
     map.getSource?.("itineraire") && map.getSource("itineraire").setData(emptyCollection());
     resetSelectionUI();
