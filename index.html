@@ -123,6 +123,12 @@
               <span class="panel-title">Type d'environnement le long de l'itinéraire</span>
               <div class="env-bar" id="env-bar"></div>
               <div class="env-scale"><span>0 km</span><span id="env-total">–</span></div>
+              <div class="env-legend" aria-hidden="true">
+                <span><i class="seg-vert"></i>Végétation</span>
+                <span><i class="seg-bleu"></i>Eau</span>
+                <span><i class="seg-mix"></i>Mix</span>
+                <span><i class="seg-blanc"></i>Urbain</span>
+              </div>
             </div>
             <div class="panel-block">
               <span class="panel-title">Composition des classes de tronçons de l'itinéraire</span>
@@ -154,7 +160,7 @@
               </svg>
             </div>
           </div>
-          <p class="itineraires-note">Pourcentage de surface totale le long de l'itinéraire (diffère du treemap, calculé par catégorie de tronçons).</p>
+          <p class="itineraires-note">Pourcentage des tronçons de l'itinéraire classés dans chaque catégorie (incluant les tronçons mixtes végétation et eau).</p>
           <div class="itineraires-bar">
             <button type="button" class="itin-btn itin-vegetation" id="btn-itin-vegetation" data-type="vegetation" disabled>Itinéraire végétation<small>Place le départ et la destination</small></button>
             <button type="button" class="itin-btn itin-eau" id="btn-itin-eau" data-type="eau" disabled>Itinéraire eau<small>Données eau à venir</small></button>
