@@ -393,6 +393,7 @@ button { font-family: inherit; }
 .env-bar .seg-vert  { background: #4D7C0F; }
 .env-bar .seg-blanc { background: #fff; }
 .env-bar .seg-bleu  { background: #8CCADB; }
+.env-bar .seg-mix   { background: repeating-linear-gradient(135deg, #4D7C0F 0 5px, #8CCADB 5px 10px); }
 .env-bar .seg-gris  { background: #C9C9BE; }
 .env-scale {
     display: flex;
@@ -400,27 +401,53 @@ button { font-family: inherit; }
     font-size: 0.68rem;
     color: var(--muted);
 }
+.env-legend {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 4px 8px;
+    margin-top: 2px;
+    font-size: 0.66rem;
+    color: var(--muted);
+}
+.env-legend span { display: inline-flex; align-items: center; gap: 4px; }
+.env-legend i {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+    border: 1px solid #9aa0a8;
+}
+.env-legend .seg-vert  { background: #4D7C0F; }
+.env-legend .seg-bleu  { background: #8CCADB; }
+.env-legend .seg-mix   { background: repeating-linear-gradient(135deg, #4D7C0F 0 3px, #8CCADB 3px 6px); }
+.env-legend .seg-blanc { background: #fff; }
 
 .treemap {
     display: flex;
     flex-direction: column;
-    height: 150px;
+    min-height: 150px;
+    height: auto;
     border: 1px solid var(--ink);
 }
-.tm-row { display: flex; min-height: 0; }
+.tm-row {
+    display: flex;
+    min-height: 54px;
+}
 .tm-cell {
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    min-width: 0;
-    padding: 2px;
+    min-width: 82px;
+    padding: 4px 6px;
     font-size: 0.68rem;
     line-height: 1.2;
     text-align: center;
     color: var(--ink);
     border: 1px solid var(--ink);
     margin: -1px 0 0 -1px;
+    overflow-wrap: break-word;
 }
 .tm-cell strong { font-size: 0.8rem; }
 .tm-veg    { background: #A3D167; }
