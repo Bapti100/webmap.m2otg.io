@@ -4,6 +4,8 @@
 *, *::before, *::after { box-sizing: border-box; }
 html { height: auto; scroll-behavior: smooth; }
 body { height: auto; overflow: visible; }
+html.calc-locked, body.calc-locked { height: 100%; overflow: hidden !important; }
+html.calc-locked .hero { display: none; }
 
 /* ─── Page 1 : intro plein écran ─── */
 .hero {
@@ -39,7 +41,7 @@ h1, h2, h3, .site-title, .calc-title {
 .calc-title { font-size: clamp(1.05rem, 1.6vw, 1.35rem); color: var(--forest); }
 .dialog h3 { font-size: 1.4rem; color: var(--forest); }
 
-.btn-blue { font-weight: 700; border-width: 2px; border-radius: 999px; padding: 9px 26px; box-shadow: 0 4px 12px rgba(77, 124, 15, 0.28); }
+.btn-blue { font-weight: 700; border-width: 2px; border-radius: 999px; padding: 9px 26px; box-shadow: 0 4px 12px rgba(104, 123, 103, 0.28); }
 .btn-blue:hover { transform: translateY(-1px); }
 .seg { border-width: 2px; border-radius: 999px; }
 .seg-btn { font-weight: 700; }
