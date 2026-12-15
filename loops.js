@@ -430,7 +430,7 @@
 
         const vegetation = solve("vege");
         const rawWater = graph.hasWater ? solve("eau") : null;
-        const water = Routing.hasWaterInRoute(rawWater) ? rawWater : null;
+        const water = Routing.hasWaterRoute(rawWater) ? rawWater : null;
         stats.ms = now() - t0;
         return { fastest, target: T, tolerance: tol, vegetation, water, stats };
     }
@@ -502,8 +502,8 @@
 
         const best = route(bestC);
         const vegetations = top3("vege");
-        const waters = graph.hasWater ? top3("eau").filter(Routing.hasWaterInRoute) : [];
-        const vegeWaters = graph.hasWater ? top3("vegeeau").filter(Routing.hasWaterInRoute) : [];
+        const waters = graph.hasWater ? top3("eau").filter(Routing.hasWaterRoute) : [];
+        const vegeWaters = (graph.hasWater && waters.length) ? top3("vegeeau").filter(Routing.hasWaterRoute) : [];
         const vegetation = vegetations[0];
         return {
             best, vegetation, vegetation2: vegetations[1] || null, vegetations, waters, vegeWaters,
