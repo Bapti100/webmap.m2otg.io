@@ -11,12 +11,13 @@
     --bg: #F7F7F4;
     --bg-soft: #F7F7F4;
 
-    --blue: #4D7C0F;
-    --blue-dark: #284106;
+    --blue: #8B9E8A;
+    --blue-dark: #637562;
 
     /* Itinéraires : fond clair par défaut, version foncée au survol / à la sélection */
     --veg-light: #E6F2D0;     --veg-dark: #378042;     --veg-text: #16701E;
     --eau-light: #D8ECF2;     --eau-dark: #007296;     --eau-text: #007296;
+    --bruit-light: #EFE2F6;   --bruit-dark: #7D3C98;   --bruit-text: #5B2C6F;
     --rap-light: #E9E9E4;     --rap-dark: #3a3d47;     --rap-text: #3a3d47;
     --vegeeau-light: #F7F1CE; --vegeeau-dark: #C7B767; --vegeeau-text: #4F4412;
 
@@ -138,7 +139,7 @@ button { font-family: inherit; }
     border-radius: 8px;
     outline: none;
 }
-.weight-row input:focus { border-color: var(--blue-dark); box-shadow: 0 0 0 3px rgba(77, 124, 15, 0.25); }
+.weight-row input:focus { border-color: var(--blue-dark); box-shadow: 0 0 0 3px rgba(139, 158, 138, 0.3); }
 
 .home-actions {
     display: flex;
@@ -211,7 +212,7 @@ button { font-family: inherit; }
     cursor: pointer;
     transition: background 0.15s, color 0.15s;
 }
-.seg-btn:hover { background: #EAF3DA; }
+.seg-btn:hover { background: #E9EFE8; }
 .seg-btn.active { background: var(--blue); color: #fff; }
 
 /* ─── Encart (varie selon le type d'itinéraire) ─── */
@@ -355,7 +356,7 @@ button { font-family: inherit; }
 }
 .suggestions li small { display: block; color: var(--muted); font-size: 0.68rem; }
 .suggestions li[role="option"]:hover,
-.suggestions li.active { background: #EAF3DA; }
+.suggestions li.active { background: #E9EFE8; }
 .suggestions li.status { color: var(--muted); cursor: default; font-style: italic; }
 
 .pick-btn {
@@ -394,7 +395,7 @@ button { font-family: inherit; }
 .env-bar .seg-vert  { background: #4D7C0F; }
 .env-bar .seg-blanc { background: #E0E0D4; }
 .env-bar .seg-bleu  { background: #8CCADB; }
-.env-bar .seg-mix   { background: #4DD0E1; }
+.env-bar .seg-mix   { background: #347D6C; }
 .env-bar .seg-gris  { background: #C9C9BE; }
 .env-scale {
     display: flex;
@@ -420,7 +421,7 @@ button { font-family: inherit; }
 }
 .env-legend .seg-vert   { background: #4D7C0F; }
 .env-legend .seg-eau    { background: #8CCADB; }
-.env-legend .seg-mix    { background: #4DD0E1; }
+.env-legend .seg-mix    { background: #347D6C; }
 .env-legend .seg-urbain { background: #E0E0D4; }
 
 .treemap {
@@ -450,7 +451,7 @@ button { font-family: inherit; }
 .tm-cell strong { font-size: 0.8rem; }
 .tm-veg    { background: #A3D167; }
 .tm-eau    { background: #8CCADB; }
-.tm-mix    { background: #4DD0E1; min-width: 105px; }
+.tm-mix    { background: #347D6C; color: #fff; min-width: 105px; }
 .tm-urbain { background: #E0E0D4; }
 
 /* ─── Information santé ─── */
@@ -565,7 +566,7 @@ button { font-family: inherit; }
     white-space: nowrap;
     transition: background 0.15s, color 0.15s, transform 0.15s;
 }
-.map-ctrl-btn:hover { transform: translateY(-1px); background: #EAF3DA; }
+.map-ctrl-btn:hover { transform: translateY(-1px); background: #E9EFE8; }
 .map-ctrl-btn[aria-pressed="true"] { background: var(--blue); color: #fff; }
 .map-ctrl-btn[aria-pressed="true"]:hover { background: var(--blue-dark); border-color: var(--blue-dark); }
 
@@ -578,6 +579,8 @@ button { font-family: inherit; }
 }
 
 /* ─── Popup MapLibre ─── */
+.maplibregl-marker { cursor: grab; }
+.maplibregl-marker:active { cursor: grabbing; }
 .popup { font-family: 'Nunito Sans', sans-serif; font-size: 0.78rem; }
 .popup strong { display: block; margin-bottom: 4px; }
 .popup td:first-child { color: var(--muted); padding-right: 8px; white-space: nowrap; }
@@ -594,8 +597,8 @@ button { font-family: inherit; }
 }
 .itineraires-bar {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 12px;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
     padding: 10px 12px;
     border-top: 1px solid var(--line);
     background: #fff;
@@ -622,11 +625,13 @@ button { font-family: inherit; }
 }
 .itin-vegetation { background: var(--veg-light); color: var(--veg-text); }
 .itin-eau        { background: var(--eau-light); color: var(--eau-text); }
+.itin-bruit      { background: var(--bruit-light); color: var(--bruit-text); }
 .itin-rapide     { background: var(--rap-light); color: var(--rap-text); }
 .itin-vegeeau    { background: var(--vegeeau-light); color: var(--vegeeau-text); }
 
 .itin-vegetation:hover:not(:disabled), .itin-vegetation.active { background: var(--veg-dark); color: #fff; }
 .itin-eau:hover:not(:disabled),        .itin-eau.active        { background: var(--eau-dark); color: #fff; }
+.itin-bruit:hover:not(:disabled),      .itin-bruit.active      { background: var(--bruit-dark); color: #fff; }
 .itin-rapide:hover:not(:disabled),     .itin-rapide.active     { background: var(--rap-dark); color: #fff; }
 .itin-vegeeau:hover:not(:disabled),    .itin-vegeeau.active    { background: var(--vegeeau-dark); color: var(--ink); }
 
