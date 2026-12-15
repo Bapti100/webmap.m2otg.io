@@ -4,6 +4,7 @@ const DATA_DIR = "./donee_emprise/";
 const FILES = {
     // Export du Colab (sortie/troncons_classes.geojson) à copier dans donee_emprise
     troncons:   DATA_DIR + "troncons_classes.geojson",
+    vegetation: DATA_DIR + "vege_haute_emprise.geojson"
 };
 
 // Vue par défaut (Strasbourg) : remplacée par l'emprise des données une fois chargées
@@ -23,12 +24,12 @@ const GRAPH_OPTIONS = {
 const MARKER_COLORS = { depart: "#4D7C0F", arrivee: "#ABA549" };
 
 // Couleur du tracé selon le type d'itinéraire choisi (même teinte que les boutons)
-const ROUTE_COLORS = { vegetation: "#4D7C0F", eau: "#2F7F9A", rapide: "#3a3d47" };   // A → B
+const ROUTE_COLORS = { vegetation: "#378042", eau: "#11BCF2", rapide: "#3a3d47" };   // A → B
 
 // Couleurs des itinéraires : 1er / 2e / 3e « végétation », 1er / 2e / 3e « eau », 1er / 2e / 3e « végé & eau »
-const VEG_COLORS     = ["#4D7C0F", "#ABA549", "#B5651D"];
-const EAU_COLORS     = ["#2F7F9A", "#5FB3CE", "#1D4E6B"];
-const VEGEEAU_COLORS = ["#2B7A68", "#4AA38E", "#194D41"];
+const VEG_COLORS     = ["#378042", "#16701E", "#055E0C"];
+const EAU_COLORS     = ["#11BCF2", "#78E1FF", "#007296"];
+const VEGEEAU_COLORS = ["#F2E3A0", "#C7B767", "#D6B920"];
 
 // loops.js est chargé ici : pas besoin de modifier index.html
 if (typeof Loops === "undefined") {
@@ -103,9 +104,19 @@ document.addEventListener("DOMContentLoaded", () => {
                     tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
                     tileSize: 256,
                     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+                },
+                satellite: {
+                    type: "raster",
+                    tiles: ["https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}"],
+                    tileSize: 256,
+                    maxzoom: 20,
+                    attribution: '&copy; Google'
                 }
             },
-            layers: [{ id: "osm", type: "raster", source: "osm", paint: { "raster-saturation": -0.2, "raster-contrast": -0.1 } }]
+            layers: [
+                { id: "osm", type: "raster", source: "osm", layout: { visibility: "visible" }, paint: { "raster-saturation": -0.2, "raster-contrast": -0.1 } },
+                { id: "satellite", type: "raster", source: "satellite", layout: { visibility: "none" } }
+            ]
         },
         center: DEFAULT_CENTER,
         zoom: DEFAULT_ZOOM,
@@ -120,6 +131,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     setupPages();
     setupDataDialog();
+    setupMapControls();
     setupModeSwitch();
     setupPickButtons();
     setupAddressSearch();
@@ -161,8 +173,45 @@ function applyLayerToggle(box) {
     // Le liseré blanc est partagé par « Routes » et « Chemins » : visible si l'un des deux l'est
     const routesOn  = document.querySelector('[data-layers="routes-roads"]').checked;
     const cheminsOn = document.querySelector('[data-layers="routes-chemins"]').checked;
+    const anyRoutes = routesOn || cheminsOn;
     if (map.getLayer("routes-casing")) {
-        map.setLayoutProperty("routes-casing", "visibility", (routesOn || cheminsOn) ? "visible" : "none");
+        map.setLayoutProperty("routes-casing", "visibility", anyRoutes ? "visible" : "none");
+    }
+    syncTronconsButton(anyRoutes);
+}
+
+// ─── CONTRÔLES SUR LA CARTE (fond de carte + couche tronçons) ──────────────────
+
+function syncTronconsButton(visible) {
+    const btn = $("btn-toggle-troncons");
+    if (!btn) return;
+    btn.setAttribute("aria-pressed", String(visible));
+    btn.title = visible ? "Masquer la couche des tronçons" : "Afficher la couche des tronçons";
+}
+
+function setupMapControls() {
+    const btnTroncons = $("btn-toggle-troncons");
+    if (btnTroncons) {
+        btnTroncons.addEventListener("click", () => {
+            const next = btnTroncons.getAttribute("aria-pressed") !== "true";
+            document.querySelectorAll('[data-layers="routes-roads"], [data-layers="routes-chemins"]').forEach(box => {
+                box.checked = next;
+                applyLayerToggle(box);
+            });
+        });
+    }
+
+    const btnBasemap = $("btn-toggle-basemap");
+    if (btnBasemap) {
+        let isSat = false;
+        btnBasemap.addEventListener("click", () => {
+            isSat = !isSat;
+            if (map.getLayer("osm"))       map.setLayoutProperty("osm",       "visibility", isSat ? "none" : "visible");
+            if (map.getLayer("satellite")) map.setLayoutProperty("satellite", "visibility", isSat ? "visible" : "none");
+            btnBasemap.setAttribute("aria-pressed", String(isSat));
+            btnBasemap.textContent = isSat ? "Fond : Satellite" : "Fond : OSM";
+            btnBasemap.title = isSat ? "Passer au fond de carte OpenStreetMap" : "Passer au fond de carte Google Satellite";
+        });
     }
 }
 
@@ -176,8 +225,13 @@ async function fetchGeoJSON(url) {
 
 async function loadData() {
     try {
-        const troncons = await fetchGeoJSON(FILES.troncons);
+        const [troncons, vegetation] = await Promise.all([
+            fetchGeoJSON(FILES.troncons),
+            fetchGeoJSON(FILES.vegetation)
+        ]);
+
         warnIfNotWGS84(troncons,   "tronçons");
+        warnIfNotWGS84(vegetation, "végétation");
 
         graph = Routing.buildGraph(troncons, GRAPH_OPTIONS);
         const stats = `Réseau chargé : ${graph.edges.length} tronçons, ${graph.nodes.length} nœuds ` +
@@ -185,8 +239,10 @@ async function loadData() {
         console.info(stats);
         $("data-stats").textContent = stats;
 
+        map.addSource("vegetation", { type: "geojson", data: vegetation });
         map.addSource("routes",     { type: "geojson", data: troncons });
 
+        addVegetationLayers();
         addRoutesLayers();
         addItineraryLayers();
         setupMapClicks();
@@ -199,7 +255,7 @@ async function loadData() {
         console.error("Erreur de chargement des données :", error);
         showMapMessage(
             "Impossible de charger les données. " +
-            "Vérifie que « troncons_classes.geojson » sont dans « donee_emprise » " +
+            "Vérifie que « troncons_classes.geojson » et « vege_haute_emprise.geojson » sont dans « donee_emprise » " +
             "et que la page est ouverte via un serveur local (ex. : python -m http.server) " +
             "et non en double-cliquant sur index.html."
         );
@@ -803,13 +859,10 @@ function setupItineraryButtons() {
     document.addEventListener("keydown", e => { if (e.key === "Escape") closeMenu(); });
 }
 
-const vegeClassPct = r => Math.round(Routing.routeClassShare(r, ["vege", "vegeeau"]) * 100);
-const eauClassPct  = r => Math.round(Routing.routeClassShare(r, ["eau", "vegeeau"]) * 100);
-
 const kmText     = m => (m / 1000).toFixed(1).replace(".", ",") + " km";
-const pctVege    = r => vegeClassPct(r) + " % de végétation";
-const pctEau     = r => eauClassPct(r) + " % d'eau";
-const pctVegeEau = r => `${vegeClassPct(r)} % végé · ${eauClassPct(r)} % eau`;
+const pctVege    = r => Math.round((r.classScoreVege ?? r.score) * 100) + " % de végétation";
+const pctEau     = r => Math.round((r.classScoreEau ?? r.scoreEau) * 100) + " % d'eau";
+const pctVegeEau = r => `${Math.round((r.classScoreVege ?? r.score) * 100)} % végé · ${Math.round((r.classScoreEau ?? r.scoreEau ?? 0) * 100)} % eau`;
 
 function updateItineraryButtons(res) {
     const info = (g, pct) => {
@@ -820,7 +873,7 @@ function updateItineraryButtons(res) {
             btn.classList.remove("active");
             if (g === "eau" || g === "vegeeau") {
                 btn.querySelector("small").textContent = (graph && graph.hasWater)
-                    ? "Aucun itinéraire avec de l'eau"
+                    ? "Pas d'eau à proximité (0 %)"
                     : "Données eau à venir";
             }
             return;
@@ -974,24 +1027,25 @@ function fitToRoutes(routes) {
 
 // ─── PANNEAU : ENVIRONNEMENT, COMPOSITION, SANTÉ ───────────────────────────────
 
-const ENV_CATS = {
-    vege:    { cls: "seg-vert",  label: "Végétation",           tmKey: "veg" },
-    eau:     { cls: "seg-bleu",  label: "Eau",                  tmKey: "eau" },
-    vegeeau: { cls: "seg-mix",   label: "Mix végétation / eau", tmKey: "mix" },
-    autre:   { cls: "seg-blanc", label: "Urbain",               tmKey: "urbain" }
+const ENV_META = {
+    veg:    { cls: "seg-vert",  label: "Végétation" },
+    eau:    { cls: "seg-bleu",  label: "Eau" },
+    mix:    { cls: "seg-mix",   label: "Mix végé / eau" },
+    urbain: { cls: "seg-blanc", label: "Urbain" }
 };
 
-function stepCategory(s) {
-    const cat = (s.classeGeneral || (s.vege ? "vege" : "autre")).toLowerCase();
-    if (cat === "vege" || cat === "eau") return cat;
-    if (cat === "vegeeau" || cat === "vege_eau" || cat === "vege-eau") return "vegeeau";
-    return "autre";
+function stepCategory(step) {
+    const cat = (step.classeGeneral || (step.vege ? "vege" : "autre")).toLowerCase();
+    if (cat === "vege") return "veg";
+    if (cat === "eau") return "eau";
+    if (cat === "vegeeau" || cat === "vege_eau" || cat === "vege-eau") return "mix";
+    return "urbain";
 }
 
 function updateEnvironment(type, route) {
     $("env-section").hidden = false;
 
-    // Barre : vert = végétation, bleu = eau, hachuré = mix eau/végé, blanc = urbain
+    // Barre : végétation (vert), eau (bleu), mix végé/eau (dégradé), urbain (blanc)
     const bar = $("env-bar");
     bar.innerHTML = "";
 
@@ -1002,10 +1056,7 @@ function updateEnvironment(type, route) {
         if (last && last.cat === cat) last.length += s.length;
         else runs.push({ cat, length: s.length });
     });
-    runs.forEach(r => {
-        const info = ENV_CATS[r.cat];
-        addBarSegment(bar, info.cls, r.length, `${info.label} (${Math.round(r.length)} m)`);
-    });
+    runs.forEach(r => addBarSegment(bar, ENV_META[r.cat], r.length));
     $("env-total").textContent = (route.length / 1000).toFixed(1).replace(".", ",") + " km";
 
     // Composition (treemap) calculée à partir du champ « classe_general » : autre / eau / vege / vegeeau
@@ -1019,7 +1070,7 @@ function computeTreemapParts(route) {
     for (const s of route.steps || []) {
         const len = s.length || 0;
         totalLen += len;
-        totals[ENV_CATS[stepCategory(s)].tmKey] += len;
+        totals[stepCategory(s)] += len;
     }
 
     if (totalLen <= 0) return { veg: 0, eau: 0, mix: 0, urbain: 100 };
@@ -1040,11 +1091,11 @@ function computeTreemapParts(route) {
     return rounded;
 }
 
-function addBarSegment(bar, cls, length, title) {
+function addBarSegment(bar, meta, length) {
     const seg = document.createElement("span");
-    seg.className = cls;
+    seg.className = meta.cls;
     seg.style.flex = String(length);
-    if (title) seg.title = title;
+    seg.title = `${meta.label} (${Math.round(length)} m)`;
     bar.appendChild(seg);
 }
 
@@ -1119,8 +1170,9 @@ function buildGpx(item) {
     const route = item.route;
     const name = item.label || "Itinéraire";
     const km = (route.length / 1000).toFixed(2).replace(".", ",");
-    const parts = [`Distance : ${km} km`, `Végétation : ${vegeClassPct(route)} %`];
-    const eauPct = eauClassPct(route);
+    const vegPct = Math.round((route.classScoreVege ?? route.score ?? 0) * 100);
+    const eauPct = Math.round((route.classScoreEau ?? route.scoreEau ?? 0) * 100);
+    const parts = [`Distance : ${km} km`, `Végétation : ${vegPct} %`];
     if (eauPct > 0) parts.push(`Eau : ${eauPct} %`);
     const desc = parts.join(" · ");
     const time = new Date().toISOString();
@@ -1186,9 +1238,10 @@ function emptyCollection() {
     return { type: "FeatureCollection", features: [] };
 }
 
-function fitToData(routes) {
+function fitToData(routes, vegetation) {
     try {
-        const [minX, minY, maxX, maxY] = turf.bbox(routes);
+        const source = routes.features?.length ? routes : vegetation;
+        const [minX, minY, maxX, maxY] = turf.bbox(source);
         if ([minX, minY, maxX, maxY].every(Number.isFinite)) {
             map.fitBounds([[minX, minY], [maxX, maxY]], { padding: 40, duration: 0 });
         }
