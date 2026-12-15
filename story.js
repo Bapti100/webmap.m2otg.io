@@ -30,7 +30,7 @@
         { title: "Bienvenue dans le calculateur",
           text: "Cette visite présente chaque partie de l’application en quelques étapes. Utilisez « Suivant » ou les flèches du clavier pour avancer." },
         { target: ".map-wrapper", title: "La carte",
-          text: "C’est ici qu’apparaîtront vos itinéraires. Déplacez-la, zoomez, ou cliquez dessus pour choisir un point. La légende en haut à droite rappelle les couleurs : végétation, eau et urbain." },
+          text: "C’est ici qu’apparaîtront vos itinéraires. Déplacez-la, zoomez, ou cliquez dessus pour choisir un point. La légende en haut à droite rappelle les couleurs des tracés : végétation, eau, végé & eau et rapide." },
         { target: ".itineraires-bar", title: "Les itinéraires",
           text: "Une fois vos points choisis, un bouton s’active pour chaque type d’itinéraire : le plus rapide, à proximité de la végétation, de l’eau, ou des deux. Cliquez sur l’un d’eux pour le mettre en évidence sur la carte." },
         { target: ".panel-top-actions", title: "Accueil et export",
