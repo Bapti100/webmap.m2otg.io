@@ -1,22 +1,30 @@
 # Calculateur d'itinéraire en reconnexion avec la nature
 
-Application web qui calcule un itinéraire **à pied** entre deux points (A → B) et propose,
-en plus du chemin le plus court, un chemin qui **traverse le plus de végétation possible**
-sans trop rallonger le trajet.
+Application web qui calcule des itinéraires **à pied** et propose, en plus du chemin le plus court,
+des chemins qui **traversent le plus de végétation possible** (et, à terme, le plus d'eau).
 
-> État actuel : l'itinéraire **le plus rapide** et l'itinéraire **végétation** (A → B) sont calculés.
-> Le mode **boucle** est en travaux et l'itinéraire **eau** n'est pas encore disponible (voir [Limites](#4-limites) et [Suite](#5-suite)).
+Deux modes :
+
+- **Départ → Arrivé** : le plus rapide, le meilleur « végétation » et le meilleur « eau ». Un détour peut être laissé automatique
+  ou **imposé** (de 1 à 15 km de plus que le plus court).
+- **Boucle** : des boucles de longueur fixée (2 à 15 km) au départ d'un point, avec un menu de 3 boucles par type d'itinéraire.
+
+> État actuel : tout est calculé dans le navigateur. Le critère **eau** s'active automatiquement dès que `troncons_classes.geojson`
+> contient les champs d'eau (voir [2.3](#23-champs-de-troncons_classesgeojson-utilisés-par-le-calcul)) ; tant que ce n'est pas le cas, le bouton est désactivé
+> (voir [Limites](#4-limites) et [Suite](#5-suite)).
 
 ---
 
 ## 1. Structure du projet
 
 ```
-index.html              Pages : accueil + calculateur
-style.css               Mise en forme
-app.js                  Interface : carte, pointage, boutons, panneaux, animation
-routing.js              Graphe + algorithmes d'itinéraire
+index.html              Pages : présentation + calculateur
+style.css, story.css    Mise en forme
+app.js                  Interface : carte, pointage, boutons, panneaux, animation, export GPX
+routing.js              Graphe + itinéraires départ → arrivée (Dijkstra, relaxation de Lagrange)
+loops.js                Boucles de longueur fixée et détour imposé (recherche locale de Pareto) ; chargé par app.js
 geocoding.js            Recherche d'adresse → latitude / longitude
+story.js                Page de présentation et tutoriel guidé
 donee_emprise/
   troncons_classes.geojson     Tronçons routiers avec part de végétation (export du Colab)
   vege_haute_emprise.geojson   Polygone de végétation (affichage sur la carte)
@@ -61,12 +69,14 @@ Paramètres du Colab : `BUFFER_M = 10`, `SEUIL_VEGE = 0.20`, `CAP_STYLE = "round
 | `surface_vege` | Surface de végétation dans ce buffer (m²) |
 | `part_vege` | `surface_vege / aire` |
 | `classe` | `vege` ou `autre` (seuil 20 %) |
+| `classe_general` | Catégorie du tronçon (`vege`, `eau`, `vegeeau`, sinon urbain), utilisée pour le treemap |
+| `part_eau`, `surface_eau` | **Optionnels** : part et surface d'eau dans le buffer. Dès qu'un tronçon en contient, le critère « eau » est activé |
 
 ---
 
 ## 3. Les algorithmes
 
-Tout le calcul d'itinéraire est dans `routing.js`. Il tourne **dans le navigateur**, sans serveur.
+Les itinéraires départ → arrivée sont calculés dans `routing.js`, les boucles et le détour imposé dans `loops.js` (qui réutilise `routing.js`). Tout tourne **dans le navigateur**, sans serveur.
 
 ### 3.1 Construction du graphe
 
@@ -125,6 +135,11 @@ Maximiser la végétation sous une limite de longueur est un problème de plus c
    (à égalité, le plus court). Si aucun détour n'est plus vert, l'itinéraire végétation est identique au plus rapide, et l'interface l'indique.
 
 C'est une heuristique : elle donne en pratique de très bons résultats, mais ne garantit pas mathématiquement l'optimum absolu.
+Elle ne retrouve que les chemins « sur l'enveloppe convexe » (le meilleur compromis pour une valeur de `μ`) : un chemin intermédiaire
+peut être manqué.
+
+**Le critère eau** est traité de la même façon, avec `part_eau` à la place de `part_vege` (score = Σ surface_eau / Σ aire).
+Le calcul avec une distance de détour fixée par l'utilisateur est décrit en [3.7](#37-détour-imposé-départ--arrivée).
 
 **Pour aller plus loin (même type de contrainte sur des calculs d'itinéraires) :**
 
@@ -145,8 +160,8 @@ C'est une heuristique : elle donne en pratique de très bons résultats, mais ne
 
 - **Barre « type d'environnement »** : les tronçons du trajet, mis bout à bout et proportionnels à leur longueur.
   Vert si la classe est `vege`, blanc sinon (urbain).
-- **Composition de l'itinéraire** : végétation = `score` arrondi en %, urbain = le reste.
-  Eau et mix végétation/eau sont à 0 % (pas encore de données).
+- **Composition de l'itinéraire (treemap)** : part de la longueur des tronçons par catégorie (`classe_general` : végétation, eau, mix végétation/eau, urbain).
+  Elle diffère du pourcentage affiché sur les boutons, qui est la part de **surface** (Σ surface / Σ aire) le long de l'itinéraire.
 - **Dépense énergétique** : `kcal ≈ 0,75 × poids (kg) × distance (km)`.
   - Le coefficient vient de mesures sur la marche : environ 0,75 kcal par kg et par km chez des adultes
     ([Predicting walking METs and energy expenditure from speed or accelerometry](https://pubmed.ncbi.nlm.nih.gov/16015141/)),
@@ -157,22 +172,82 @@ C'est une heuristique : elle donne en pratique de très bons résultats, mais ne
   - Sans poids saisi sur la page d'accueil, 70 kg sont utilisés.
   - Les constantes sont modifiables en haut d'`app.js`.
 - **Animation** : le tracé apparaît progressivement en environ 1 seconde.
+- **Affichage de plusieurs itinéraires** : en départ → arrivée, le meilleur de chaque type est tracé en même temps ; cliquer sur un bouton met l'itinéraire en avant
+  (trait épais) et met à jour le panneau de gauche. En mode boucle, le bouton ouvre un menu de 3 boucles.
+- **Export GPX** de l'itinéraire sélectionné.
 
+### 3.7 Détour imposé (départ → arrivée)
+
+Quand l'interrupteur « Détour imposé » est actif, le curseur (1 à 15 km) fixe la **longueur en plus** que doit faire l'itinéraire par rapport au plus court :
+longueur cible `T = plus court + détour`, à ± 2 % près (minimum ± 100 m). Ce n'est plus un plafond comme en [3.4](#34-itinéraire-végétation--plus-de-végétation-sous-contrainte-de-distance) :
+on cherche, parmi les trajets de longueur `T`, celui qui a le meilleur score de végétation (ou d'eau). Le plus rapide reste le plus court chemin.
+
+La méthode est celle des boucles ([3.8](#38-boucles-de-longueur-fixée)), appliquée à des marches qui vont de A à B (`computeDetour` dans `loops.js`) :
+
+1. **Solutions initiales** : le plus court chemin ; des chemins « A → v → B », où `v` est un sommet dont la longueur totale est proche de `T`
+   et dont le parcours est vert (plus courts chemins au coût `longueur × (1 + μ × (1 − part))`, pour `μ` = 0, 3, 12 et 48, 6 sommets par `μ`, espacés d'au moins 250 m) ;
+   des boucles de longueur ≈ détour insérées en trois points du plus court chemin (à 15 %, 50 % et 85 %), qui garantissent d'atteindre la longueur même sans sommet assez éloigné.
+2. **Recherche locale de Pareto** (comme en 3.8) avec `f1 = |longueur − T|` et `f2` = part de longueur parcourue plusieurs fois.
+3. **Choix final** : parmi les marches de longueur `T ± tolérance` et `f2 ≤ 15 %`, celle au meilleur score. Si le réseau ne permet pas d'atteindre `T`, l'interface indique le détour réellement obtenu.
+
+**Dans la littérature.** Le choix d'un itinéraire à pied qui s'écarte du plus court pour réduire une exposition (ou gagner en confort) est traité par :
+
+- [Green Paths](https://www.helsinki.fi/en/researchgroups/digital-geography-lab/green-paths) (Digital Geography Lab, Université d'Helsinki) : outil d'itinéraires à pied et à vélo à Helsinki, qui calcule un chemin de moindre coût par Dijkstra où le coût combine la distance et des coûts d'exposition (pollution de l'air, bruit, verdure visible dans la rue) ; il renvoie le plus court chemin et des itinéraires optimisés selon l'exposition.
+- Wolf, Vierø & Szell, [*CoolWalks for active mobility in urban street networks*](https://arxiv.org/pdf/2405.01225), arXiv 2405.01225 : routage par Dijkstra sur le réseau de rues, avec un paramètre d'aversion au soleil `α` qui allonge la « longueur ressentie » des segments ensoleillés, pour trouver des trajets plus ombragés.
+
+Ces deux travaux utilisent un coût pondéré : c'est la même famille que notre itinéraire « automatique » ([3.4](#34-itinéraire-végétation--plus-de-végétation-sous-contrainte-de-distance)), où `μ` joue le rôle de `α`.
+Le détour **imposé** ci-dessus s'en distingue : la longueur finale est fixée à l'avance, ce qu'un simple Dijkstra à coût positif ne permet pas, d'où le recours aux marches modifiées par recherche locale (comme pour les boucles).
+
+Limites : les gros détours sont moins verts (une partie du supplément vient de boucles dont la forme n'est pas choisie pour la végétation),
+et le critère `f2` limite les repassages sur un même tronçon sans empêcher un tour complet autour d'une zone verte.
+
+### 3.8 Boucles de longueur fixée
+
+Le mode boucle utilise la **recherche locale de Pareto LS(24)** de Lewis & Corcoran (2024), adaptée dans `loops.js` :
+[*Fast Algorithms for Computing Fixed-Length Round Trips in Real-World Street Networks*](https://doi.org/10.1007/s42979-024-03223-3), SN Computer Science
+([version PDF](https://orca.cardiff.ac.uk/id/eprint/171946/1/s42979-024-03223-3.pdf)). Code de référence des auteurs : [doi 10.5281/zenodo.8154412](https://doi.org/10.5281/zenodo.8154412).
+
+**Idée.** On cherche des marches fermées de longueur `k` (la longueur demandée) qui repassent le moins possible par les mêmes tronçons.
+Deux objectifs sont minimisés : `f1 = |k − longueur|` et `f2 = 100 × Σ (x − 1) × longueur / longueur totale`, où `x` est le nombre de passages sur un tronçon (`f2` = % de recouvrement).
+Une solution en domine une autre si elle n'est pas pire sur les deux objectifs et meilleure sur l'un ; on garde l'**archive** des solutions non dominées.
+
+**Étapes.**
+
+1. **24 solutions initiales** (2 tailles × 12 rotations de 30°) : un carré inscrit dans un cercle passant par le départ, dont les trois autres sommets sont accrochés au nœud le plus proche,
+   relié par des plus courts chemins ; les allers-retours immédiats sont supprimés et la taille est recalibrée une fois si la longueur s'écarte de plus de 5 %.
+   *(L'article utilise l'API d'isochrones d'OpenRouteService ; ici elles sont construites sur notre propre graphe.)*
+2. **Graphe de travail** : seules les rues des solutions initiales sont utilisées.
+3. **Voisinage** : pour chaque sommet `u_i` de la solution, on retire ses tronçons, on parcourt le graphe en largeur depuis `u_i` ; un chemin vers un sommet suivant `u_j` remplace le morceau entre les deux,
+   un chemin qui revient en `u_i` insère un sous-cycle (3 au plus par sommet). *(Le corps exact de l'algorithme de l'article n'a pas pu être relu mot à mot : le voisinage est reconstruit d'après sa description.)*
+4. **Arrêt** quand toutes les solutions de l'archive ont été visitées, avec un garde-fou de 3 secondes.
+
+**Choix des boucles affichées** (étape ajoutée, absente de l'article). Parmi les marches évaluées avec `f1 ≤ 10 %` de `k` et `f2 ≤ 20 %`, on garde pour chaque critère les **3 meilleures**
+(au plus 80 % de longueur en commun avec celles déjà retenues si possible) :
+
+- **végétation** : meilleur `Σ surface_vege / Σ aire` ;
+- **eau** : meilleur `Σ surface_eau / Σ aire` (si les données existent) ;
+- **végétation & eau** : plus faible coût moyen `longueur × (1 + 10 × (1 − part_vege)) × (1 + 10 × (1 − part_eau))`.
+
+**Pourquoi les boucles sont rondes.** Les solutions initiales sont des polygones (carrés) et l'objectif `f1` pousse vers la longueur demandée : les boucles gardent donc une forme arrondie.
+Le critère de végétation n'intervient qu'au choix final, parmi les marches déjà proches de la bonne longueur : un itinéraire ne suit donc pas bêtement les zones vertes.
 ---
 
 ## 4. Limites
 
-- **Pas d'itinéraire eau** : le bouton est désactivé, faute de couche d'eau.
+- **Pas d'itinéraire eau tant que la couche n'existe pas** : le bouton est désactivé tant qu'aucun tronçon ne contient `part_eau` / `surface_eau`.
 - **Points accrochés aux carrefours** : un point n'est pas posé au milieu d'un tronçon, mais sur le carrefour le plus proche.
-- **Méthode approchée** : l'itinéraire végétation est une heuristique (voir 3.4), pas une solution exacte.
+- **Méthode approchée** : l'itinéraire végétation est une heuristique (voir 3.4), pas une solution exacte ; boucles et détour imposé (3.7, 3.8) sont aussi heuristiques.
+- **Détours serrés** : avec la relaxation de Lagrange, un chemin intermédiaire peut être manqué quand la marge de détour est faible.
+- **Boucles** : leur forme reste arrondie (voir 3.8) et le critère de recouvrement ne supprime pas tous les repassages.
 - **Zone couverte** : le réseau et la végétation ne couvrent que l'emprise chargée ; hors de cette zone, aucun trajet n'est possible.
 - **Dépense énergétique** : estimation simple, sans tenir compte du dénivelé, de la vitesse ni de la personne.
 
 ## 5. Suite
 
-- **Mode boucle (en travaux)** : l'interface est prête (sélecteur, curseur 2 / 5 / 10 km, point de départ), mais l'algorithme n'est pas encore codé.
-  Un article intéressant sur le sujet, qui propose et évalue des algorithmes de boucles de longueur imposée sur des réseaux de rues :
-  [Lewis & Corcoran, *Round trip planning* (Cardiff University)](https://orca.cardiff.ac.uk/id/eprint/171946/1/s42979-024-03223-3.pdf).
+- **Eau** : ajouter la couche d'eau au Colab (`part_eau`, `surface_eau`, `classe_general`) pour activer le bouton « eau » et « végétation & eau ».
+- **Éviter les détours « pour rien »** : n'accepter un détour que si le gain de végétation par mètre ajouté dépasse un seuil (règle du coude), ajouter un test de local-optimalité
+  et un itinéraire « via un sommet vert » (méthodes d'itinéraires alternatifs, Abraham et al.).
+- **Boucles** : orienter la construction des solutions initiales vers les zones vertes, au lieu de seulement des polygones.
 
 ---
 
@@ -202,7 +277,6 @@ réutilisation, merci de contacter les auteurs.
 
 ## Contact
 
-- Email : [baptiste.de.livry@gmail.com](mailto:baptiste.de.livry@gmail.com), [sven.meyer@etu.unistra.fr](mailto:sven.meyer@etu.unistra.fr), [guillaume.cichon@etu.unistra.fr](mailto:guillaume.cichon@etu.unistra.fr)
 - GitHub : [Bapti100](https://github.com/Bapti100), [meyer-svn](https://github.com/meyer-svn), [guillaumec17](https://github.com/guillaumec17)
 
 ---
