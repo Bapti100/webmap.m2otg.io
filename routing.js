@@ -309,7 +309,7 @@ const edgeCost = (e, mu, crit) => crit === "vegeeau"
         };
     }
 
-    const api = { buildGraph, snapToNode, computeRoutes, dijkstra, tolerance, makeRoute, MinHeap, SEUIL_VEGE };
+    const api = { buildGraph, snapToNode, computeRoutes, dijkstra, tolerance, makeRoute, edgeCost, MinHeap, SEUIL_VEGE };
     if (typeof module !== "undefined" && module.exports) module.exports = api;
     else root.Routing = api;
 
