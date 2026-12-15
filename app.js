@@ -811,15 +811,28 @@ function setupItineraryButtons() {
     document.addEventListener("keydown", e => { if (e.key === "Escape") closeMenu(); });
 }
 
+const vegeClassPct = r => Math.round(Routing.routeClassShare(r, ["vege", "vegeeau"]) * 100);
+const eauClassPct  = r => Math.round(Routing.routeClassShare(r, ["eau", "vegeeau"]) * 100);
+
 const kmText     = m => (m / 1000).toFixed(1).replace(".", ",") + " km";
-const pctVege    = r => Math.round(r.score * 100) + " % de végétation";
-const pctEau     = r => Math.round(r.scoreEau * 100) + " % d'eau";
-const pctVegeEau = r => `${Math.round(r.score * 100)} % végé · ${Math.round((r.scoreEau || 0) * 100)} % eau`;
+const pctVege    = r => vegeClassPct(r) + " % de végétation";
+const pctEau     = r => eauClassPct(r) + " % d'eau";
+const pctVegeEau = r => `${vegeClassPct(r)} % végé · ${eauClassPct(r)} % eau`;
 
 function updateItineraryButtons(res) {
     const info = (g, pct) => {
         const alts = groupAlts(g);
-        if (!alts.length) return;
+        const btn = $(`btn-itin-${g}`);
+        if (!alts.length) {
+            btn.disabled = true;
+            btn.classList.remove("active");
+            if (g === "eau" || g === "vegeeau") {
+                btn.querySelector("small").textContent = (graph && graph.hasWater)
+                    ? "Aucun itinéraire avec de l'eau"
+                    : "Données eau à venir";
+            }
+            return;
+        }
         const n = alts.length;
         const r = alts[0].route;
         setButtonInfo(g, `${kmText(r.length)} · ${pct(r)}` + (res.loop ? ` · ${n} boucle${n > 1 ? "s" : ""}` : ""));
@@ -969,21 +982,38 @@ function fitToRoutes(routes) {
 
 // ─── PANNEAU : ENVIRONNEMENT, COMPOSITION, SANTÉ ───────────────────────────────
 
+const ENV_CATS = {
+    vege:    { cls: "seg-vert",  label: "Végétation",           tmKey: "veg" },
+    eau:     { cls: "seg-bleu",  label: "Eau",                  tmKey: "eau" },
+    vegeeau: { cls: "seg-mix",   label: "Mix végétation / eau", tmKey: "mix" },
+    autre:   { cls: "seg-blanc", label: "Urbain",               tmKey: "urbain" }
+};
+
+function stepCategory(s) {
+    const cat = (s.classeGeneral || (s.vege ? "vege" : "autre")).toLowerCase();
+    if (cat === "vege" || cat === "eau") return cat;
+    if (cat === "vegeeau" || cat === "vege_eau" || cat === "vege-eau") return "vegeeau";
+    return "autre";
+}
+
 function updateEnvironment(type, route) {
     $("env-section").hidden = false;
 
-    // Barre : vert = tronçons végétalisés, blanc = urbain, pour tous les types d'itinéraire
-    // (l'eau s'ajoutera en bleu quand les données existeront)
+    // Barre : vert = végétation, bleu = eau, hachuré = mix eau/végé, blanc = urbain
     const bar = $("env-bar");
     bar.innerHTML = "";
 
     const runs = [];
     route.steps.forEach(s => {
+        const cat = stepCategory(s);
         const last = runs[runs.length - 1];
-        if (last && last.vege === s.vege) last.length += s.length;
-        else runs.push({ vege: s.vege, length: s.length });
+        if (last && last.cat === cat) last.length += s.length;
+        else runs.push({ cat, length: s.length });
     });
-    runs.forEach(r => addBarSegment(bar, r.vege ? "seg-vert" : "seg-blanc", r.length));
+    runs.forEach(r => {
+        const info = ENV_CATS[r.cat];
+        addBarSegment(bar, info.cls, r.length, `${info.label} (${Math.round(r.length)} m)`);
+    });
     $("env-total").textContent = (route.length / 1000).toFixed(1).replace(".", ",") + " km";
 
     // Composition (treemap) calculée à partir du champ « classe_general » : autre / eau / vege / vegeeau
@@ -997,11 +1027,7 @@ function computeTreemapParts(route) {
     for (const s of route.steps || []) {
         const len = s.length || 0;
         totalLen += len;
-        const cat = (s.classeGeneral || (s.vege ? "vege" : "autre")).toLowerCase();
-        if (cat === "vege") totals.veg += len;
-        else if (cat === "eau") totals.eau += len;
-        else if (cat === "vegeeau" || cat === "vege_eau" || cat === "vege-eau") totals.mix += len;
-        else totals.urbain += len;
+        totals[ENV_CATS[stepCategory(s)].tmKey] += len;
     }
 
     if (totalLen <= 0) return { veg: 0, eau: 0, mix: 0, urbain: 100 };
@@ -1022,10 +1048,11 @@ function computeTreemapParts(route) {
     return rounded;
 }
 
-function addBarSegment(bar, cls, length) {
+function addBarSegment(bar, cls, length, title) {
     const seg = document.createElement("span");
     seg.className = cls;
     seg.style.flex = String(length);
+    if (title) seg.title = title;
     bar.appendChild(seg);
 }
 
@@ -1100,8 +1127,9 @@ function buildGpx(item) {
     const route = item.route;
     const name = item.label || "Itinéraire";
     const km = (route.length / 1000).toFixed(2).replace(".", ",");
-    const parts = [`Distance : ${km} km`, `Végétation : ${Math.round((route.score || 0) * 100)} %`];
-    if (route.scoreEau > 0) parts.push(`Eau : ${Math.round(route.scoreEau * 100)} %`);
+    const parts = [`Distance : ${km} km`, `Végétation : ${vegeClassPct(route)} %`];
+    const eauPct = eauClassPct(route);
+    if (eauPct > 0) parts.push(`Eau : ${eauPct} %`);
     const desc = parts.join(" · ");
     const time = new Date().toISOString();
 
