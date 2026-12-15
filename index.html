@@ -81,14 +81,14 @@
               </div>
             </div>
             <div class="encart-block ab-only">
-              <label class="panel-title" for="detour-slider">Pourcentage de détour</label>
+              <label class="panel-title" for="detour-slider">Détour imposé</label>
               <div class="detour-row">
-                <button type="button" class="toggle-switch" id="detour-toggle" role="switch" aria-checked="false" aria-label="Activer un pourcentage de détour personnalisé" title="OFF : valeurs par défaut · ON : valeur du curseur">
+                <button type="button" class="toggle-switch" id="detour-toggle" role="switch" aria-checked="false" aria-label="Imposer un détour de N km" title="OFF : valeurs par défaut · ON : valeur du curseur">
                   <span class="toggle-thumb" aria-hidden="true"></span>
                 </button>
                 <div class="slider-wrap">
-                  <input type="range" id="detour-slider" class="slider" min="10" max="100" step="1" value="30" disabled>
-                  <div class="slider-ticks"><span>10 %</span><span>100 %</span></div>
+                  <input type="range" id="detour-slider" class="slider" min="1" max="15" step="1" value="2" disabled>
+                  <div class="slider-ticks"><span>1 km</span><span>15 km</span></div>
                 </div>
                 <span class="slider-value" id="detour-val">Auto</span>
               </div>
