@@ -117,7 +117,8 @@
     }
 
     // ─── 1) Solutions initiales (substitut de la méthode isochrone-polygone) ───
-    function initialSolutions(graph, src, k, searcher) {
+    function initialSolutions(graph, src, k, searcher, opts = {}) {
+        const scales = opts.scales || SCALES, nRot = opts.rotations || NB_ROTATIONS;
         const s = graph.nodes[src];
         const cos = Math.cos(s.lat * Math.PI / 180);
         const main = [];
@@ -156,9 +157,9 @@
         };
 
         const sols = [];
-        for (const scale of SCALES) {
-            for (let r = 0; r < NB_ROTATIONS; r++) {
-                const theta = (r / NB_ROTATIONS) * 2 * Math.PI;
+        for (const scale of scales) {
+            for (let r = 0; r < nRot; r++) {
+                const theta = (r / nRot) * 2 * Math.PI;
                 let rho = scale * k / (4 * Math.SQRT2 * DETOUR);
                 let edges = build(rho, theta);
                 if (!edges) continue;
@@ -299,6 +300,140 @@
         return { archive, pool: [...pool.values()], iterations, timedOut, ms: now() - t0, nEdgesG: seenEdge.size };
     }
 
+    // Score d'une marche : Σ surface / Σ aire pour « vege » ou « eau »
+    function scoreCrit(graph, c, crit) {
+        let a = 0, s = 0;
+        for (const id of c.walk.edges) {
+            const e = graph.edges[id];
+            a += e.aire; s += crit === "eau" ? e.surfaceEau : e.surface;
+        }
+        return a > 0 ? s / a : 0;
+    }
+
+    // ─── 5) Détour imposé A → B (+ N km par rapport au plus court) ─────────────
+    // Même recherche locale que pour les boucles (f1 = |longueur − cible|, f2 = % de recouvrement),
+    // mais avec cible = plus court + détour, et des marches qui vont de A à B.
+    //  · solutions initiales : le plus court chemin + des chemins « A → v → B » où v est un sommet choisi pour que
+    //    la longueur soit proche de la cible ET que le parcours soit vert (plus courts chemins à coût
+    //    longueur × (1 + μ × (1 − part)) pour plusieurs μ) ;
+    //  · la recherche locale ajoute / remplace des tronçons pour ajuster la longueur ;
+    //  · choix final : parmi les marches de longueur = cible ± tolérance et peu redondantes, meilleur score.
+    const DETOUR_MUS    = [0, 3, 12, 48];     // 0 = plus court chemin ; plus μ est grand, plus on cherche le vert
+    const VIA_PER_MU    = 6;                  // sommets intermédiaires gardés par μ
+    const VIA_SPACING_M = 250;                // distance minimale entre deux sommets intermédiaires retenus
+    const F2_MAX_AB     = 15;                 // recouvrement maximal toléré (%), plus strict qu'en boucle
+    const DETOUR_TOL_M  = 100;                // tolérance sur la longueur : max(100 m, 2 % de la cible)
+
+    // Arbre des plus courts chemins (coût paramétré par μ) depuis src : coût, longueur et arête d'arrivée
+    function costTree(graph, src, mu, crit) {
+        const n = graph.nodes.length;
+        const cost = new Float64Array(n).fill(Infinity);
+        const len = new Float64Array(n);
+        const prevE = new Int32Array(n).fill(-1);
+        const heap = new Routing.MinHeap();
+        cost[src] = 0; heap.push(0, src);
+        while (heap.size) {
+            const [d, u] = heap.pop();
+            if (d > cost[u]) continue;
+            for (const eid of graph.nodes[u].adj) {
+                const e = graph.edges[eid];
+                const v = otherEnd(e, u);
+                const nd = d + Routing.edgeCost(e, mu, crit);
+                if (nd < cost[v]) { cost[v] = nd; len[v] = len[u] + e.length; prevE[v] = eid; heap.push(nd, v); }
+            }
+        }
+        return { cost, len, prevE, src };
+    }
+    function treePath(graph, t, v) {          // arêtes de t.src à v
+        const out = [];
+        while (v !== t.src) { const eid = t.prevE[v]; out.push(eid); v = otherEnd(graph.edges[eid], v); }
+        return out.reverse();
+    }
+
+    function detourStarts(graph, src, dst, T, crit, fastestEdges, detourM) {
+        const starts = [], seen = new Set();
+        const add = edges => {
+            edges = removeSpurs(edges);
+            if (!edges.length) return;
+            const key = edges.join("-");
+            if (seen.has(key)) return;
+            seen.add(key); starts.push(makeWalk(graph, src, edges));
+        };
+        add(fastestEdges);
+
+        // Boucles de longueur ≈ détour insérées en 3 points du plus court chemin (15 %, 50 %, 85 %) :
+        // garantit qu'on atteint la longueur voulue même si aucun sommet intermédiaire n'est assez loin.
+        const base = makeWalk(graph, src, fastestEdges);
+        const total = fastestEdges.reduce((s, id) => s + graph.edges[id].length, 0);
+        const searcher = new Searcher(graph);
+        for (const frac of [0.15, 0.5, 0.85]) {
+            let acc = 0, idx = 0;
+            while (idx < fastestEdges.length && acc < frac * total) acc += graph.edges[fastestEdges[idx++]].length;
+            const u = base.verts[idx];
+            for (const w of initialSolutions(graph, u, detourM, searcher, { scales: [1.0], rotations: 4 })) {
+                add(fastestEdges.slice(0, idx).concat(w.edges, fastestEdges.slice(idx)));
+            }
+        }
+
+        const cos = Math.cos(graph.nodes[src].lat * Math.PI / 180);
+        const xy = v => [graph.nodes[v].lon * 111320 * cos, graph.nodes[v].lat * 111320];
+        for (const mu of DETOUR_MUS) {
+            const ta = costTree(graph, src, mu, crit), tb = costTree(graph, dst, mu, crit);
+            const cand = [];
+            for (let v = 0; v < graph.nodes.length; v++) {
+                if (graph.nodes[v].comp !== graph.mainComp || !isFinite(ta.cost[v]) || !isFinite(tb.cost[v])) continue;
+                const L = ta.len[v] + tb.len[v];
+                if (L < 0.8 * T || L > 1.2 * T) continue;
+                // peu coûteux par mètre (vert) et longueur proche de la cible
+                cand.push({ v, rank: ((ta.cost[v] + tb.cost[v]) / L) * (1 + 2 * Math.abs(L - T) / T) });
+            }
+            cand.sort((a, b) => a.rank - b.rank);
+            const chosen = [];
+            for (const c of cand) {
+                if (chosen.length >= VIA_PER_MU) break;
+                const p = xy(c.v);
+                if (chosen.every(o => Math.hypot(p[0] - o[0], p[1] - o[1]) >= VIA_SPACING_M)) { chosen.push(p); chosen[chosen.length - 1].v = c.v; }
+            }
+            for (const o of chosen) {
+                add(treePath(graph, ta, o.v).concat(treePath(graph, tb, o.v).reverse()));
+            }
+        }
+        return starts;
+    }
+
+    /**
+     * Itinéraires A → B dont la longueur vaut (plus court + detourM) ± tolérance, avec le maximum de végétation
+     * (et d'eau si le graphe en contient). Retourne { fastest, target, tolerance, vegetation, water, stats } ou null.
+     */
+    function computeDetour(graph, src, dst, detourM, opts = {}) {
+        const t0 = now();
+        const fastest = Routing.dijkstra(graph, src, dst, 0);
+        if (!fastest) return null;
+        const T = fastest.length + detourM;
+        const tol = Math.max(DETOUR_TOL_M, 0.02 * T);
+        const fastestEdges = fastest.steps.map(s => s.id);
+        const stats = {};
+
+        const solve = crit => {
+            const starts = detourStarts(graph, src, dst, T, crit, fastestEdges, detourM);
+            const res = paretoLocalSearch(graph, src, T, starts, { timeBudgetMs: opts.timeBudgetMs || 1500 });
+            let cands = res.pool.filter(c => c.f1 <= tol && c.f2 <= F2_MAX_AB);
+            if (!cands.length) cands = res.pool.filter(c => c.f1 <= 2 * tol);          // on élargit la fenêtre
+            if (!cands.length) cands = [res.archive.slice().sort((a, b) => a.f1 - b.f1 || a.f2 - b.f2)[0]];
+            const best = cands.map(c => ({ c, sc: scoreCrit(graph, c, crit) }))
+                              .sort((x, y) => y.sc - x.sc || x.c.f2 - y.c.f2)[0].c;
+            const r = Routing.makeRoute(graph, src, best.walk.edges);
+            r.f1 = best.f1; r.f2 = best.f2; r.detour = r.length - fastest.length;
+            stats[crit] = { nStart: starts.length, nEvaluated: res.pool.length, nCandidates: cands.length, iterations: res.iterations, timedOut: res.timedOut };
+            return r;
+        };
+
+        const vegetation = solve("vege");
+        const water = graph.hasWater ? solve("eau") : null;
+        stats.ms = now() - t0;
+        return { fastest, target: T, tolerance: tol, vegetation, water, stats };
+    }
+
     // ─── 4) Point d'entrée ─────────────────────────────────────────────────────
     /**
      * Retourne { best, vegetation, vegetation2, vegetations, archive, stats } ou null.
@@ -328,14 +463,7 @@
         // Score d'une marche : Σ surface / Σ aire pour « vege » ou « eau »,
         // et coût = longueur × (1 + μ × (1 − part_vege)) × (1 + μ × (1 − part_eau)) pour « vegeeau »
         const MU_VEGE_EAU = 10;
-        const score = (c, crit) => {
-            let a = 0, s = 0;
-            for (const id of c.walk.edges) {
-                const e = graph.edges[id];
-                a += e.aire; s += crit === "eau" ? e.surfaceEau : e.surface;
-            }
-            return a > 0 ? s / a : 0;
-        };
+        const score = (c, crit) => scoreCrit(graph, c, crit);
         const costVegeEau = c => {
             let L = 0, cost = 0;
             for (const id of c.walk.edges) {
@@ -388,7 +516,7 @@
         };
     }
 
-    const api = { computeLoops, evaluate, dominates, removeSpurs, initialSolutions, paretoLocalSearch, Searcher, makeWalk };
+    const api = { computeLoops, computeDetour, evaluate, dominates, removeSpurs, initialSolutions, paretoLocalSearch, Searcher, makeWalk };
     if (typeof module !== "undefined" && module.exports) module.exports = api;
     else root.Loops = api;
 
