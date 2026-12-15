@@ -123,15 +123,15 @@
               <span class="panel-title">Type d'environnement le long de l'itinéraire</span>
               <div class="env-bar" id="env-bar"></div>
               <div class="env-scale"><span>0 km</span><span id="env-total">–</span></div>
-              <div class="env-legend" aria-hidden="true">
+              <div class="env-legend" aria-label="Légende de la barre d'environnement">
                 <span><i class="seg-vert"></i>Végétation</span>
-                <span><i class="seg-bleu"></i>Eau</span>
-                <span><i class="seg-mix"></i>Mix</span>
-                <span><i class="seg-blanc"></i>Urbain</span>
+                <span><i class="seg-eau"></i>Eau</span>
+                <span><i class="seg-mix"></i>Mix végé / eau</span>
+                <span><i class="seg-urbain"></i>Urbain</span>
               </div>
             </div>
             <div class="panel-block">
-              <span class="panel-title">Composition des classes de tronçons de l'itinéraire</span>
+              <span class="panel-title">Part totale de chaque type d'environnement dans l'itinéraire</span>
               <div class="treemap" id="treemap"></div>
             </div>
           </div>
@@ -149,18 +149,45 @@
             <div id="map"></div>
             <div id="map-message" class="map-message" hidden></div>
             <div class="legend" aria-label="Légende">
-              <div class="legend-row"><span class="legend-swatch sw-veg"></span>Itinéraire végétation</div>
-              <div class="legend-row"><span class="legend-swatch sw-eau"></span>Itinéraire eau</div>
-              <div class="legend-row"><span class="legend-swatch sw-urbain"></span>Itinéraire urbain</div>
+              <div class="legend-row">
+                <span class="legend-lines" aria-hidden="true">
+                  <i style="background:#378042"></i><i style="background:#16701E"></i><i style="background:#055E0C"></i>
+                </span>
+                Itinéraire végétation
+              </div>
+              <div class="legend-row">
+                <span class="legend-lines" aria-hidden="true">
+                  <i style="background:#11BCF2"></i><i style="background:#78E1FF"></i><i style="background:#007296"></i>
+                </span>
+                Itinéraire eau
+              </div>
+              <div class="legend-row">
+                <span class="legend-lines" aria-hidden="true">
+                  <i style="background:#F2E3A0"></i><i style="background:#C7B767"></i><i style="background:#D6B920"></i>
+                </span>
+                Itinéraire végé &amp; eau
+              </div>
+              <div class="legend-row">
+                <span class="legend-lines" aria-hidden="true">
+                  <i style="background:#3a3d47"></i>
+                </span>
+                Itinéraire rapide
+              </div>
             </div>
-            <div class="north" aria-label="Nord">
-              <svg viewBox="0 0 40 56" width="34" height="48" aria-hidden="true">
-                <text x="20" y="11" text-anchor="middle" font-size="12" font-weight="700" font-family="Nunito Sans, sans-serif" fill="#23262F">N</text>
-                <polygon points="20,16 32,52 20,44 8,52" fill="#23262F"/>
-              </svg>
+            <div class="map-br-controls">
+              <div class="map-br-buttons">
+                <button type="button" class="map-ctrl-btn" id="btn-toggle-basemap" aria-pressed="false" title="Passer au fond de carte Google Satellite">Fond : OSM</button>
+                <button type="button" class="map-ctrl-btn" id="btn-toggle-troncons" aria-pressed="true" title="Masquer la couche des tronçons">Tronçons</button>
+              </div>
+              <div class="north" aria-label="Nord">
+                <svg viewBox="0 0 40 56" width="34" height="48" aria-hidden="true">
+                  <text x="20" y="11" text-anchor="middle" font-size="12" font-weight="700" font-family="Nunito Sans, sans-serif" fill="#23262F">N</text>
+                  <polygon points="20,16 32,52 20,44 8,52" fill="#23262F"/>
+                </svg>
+              </div>
             </div>
           </div>
-          <p class="itineraires-note">Pourcentage des tronçons de l'itinéraire classés dans chaque catégorie (incluant les tronçons mixtes végétation et eau).</p>
+          <p class="itineraires-note">Pourcentage de tronçons appartenant à la classe indiquée (incluant la classe mixte végé + eau).</p>
           <div class="itineraires-bar">
             <button type="button" class="itin-btn itin-vegetation" id="btn-itin-vegetation" data-type="vegetation" disabled>Itinéraire végétation<small>Place le départ et la destination</small></button>
             <button type="button" class="itin-btn itin-eau" id="btn-itin-eau" data-type="eau" disabled>Itinéraire eau<small>Données eau à venir</small></button>
