@@ -102,6 +102,8 @@
         const edges = [];
         let skipped = 0;
         let hasWater = false;
+        let hasNoise = false;
+        let maxBruit = 0;
 
         const getNode = c => {
             const k = nodeKey(c);
@@ -145,10 +147,19 @@
             partEau = Math.min(1, Math.max(0, partEau));
             const surfaceEau = Number.isFinite(p.surface_eau) ? +p.surface_eau : partEau * aire;
 
+            const hasBruitField = Number.isFinite(p.bruit_max);
+            if (hasBruitField) hasNoise = true;
+            const bruitMax = hasBruitField ? Math.max(0, +p.bruit_max) : 0;
+            if (bruitMax > maxBruit) maxBruit = bruitMax;
+
             const id = edges.length;
-            edges.push({ id, u, v, length, aire, surface, part, vege, partEau, surfaceEau, classeGeneral, coords, props: p });
+            edges.push({ id, u, v, length, aire, surface, part, vege, partEau, surfaceEau, bruitMax, bruitNorm: 0, classeGeneral, coords, props: p });
             nodes[u].adj.push(id);
             if (v !== u) nodes[v].adj.push(id);
+        }
+
+        if (maxBruit > 0) {
+            for (const e of edges) e.bruitNorm = e.bruitMax / maxBruit;
         }
 
         // Composantes connexes (BFS) : permet de ne « snapper » que sur le réseau principal
@@ -173,7 +184,7 @@
         }
         const mainComp = sizes.length ? sizes.indexOf(Math.max(...sizes)) : -1;
 
-        return { nodes, edges, skipped, nComponents: nComp, mainComp, hasWater };
+        return { nodes, edges, skipped, nComponents: nComp, mainComp, hasWater, hasNoise };
     }
 
     // ─── Accrochage d'un clic au nœud le plus proche (réseau principal) ────────
@@ -190,13 +201,15 @@
     }
 
     // ─── Dijkstra avec coût paramétré par μ ────────────────────────────────────
-    // crit : "vege" (par défaut) ou "eau" : la part qui réduit le coût
+    // crit : "vege" (par défaut), "eau", "vegeeau" ou "bruit"
 const edgeCost = (e, mu, crit) => crit === "vegeeau"
     ? e.length * (1 + mu * (1 - e.part)) * (1 + mu * (1 - e.partEau))
+    : crit === "bruit"
+    ? e.length * (1 + mu * e.bruitNorm)
     : e.length * (1 + mu * (1 - (crit === "eau" ? e.partEau : e.part)));
 
     function makeRoute(graph, src, edgeIds) {
-        let cur = src, length = 0, aire = 0, surface = 0, surfaceEau = 0, lenVege = 0, lenEau = 0;
+        let cur = src, length = 0, aire = 0, surface = 0, surfaceEau = 0, noiseLen = 0, lenVege = 0, lenEau = 0;
         const coords = [], steps = [];
         for (const id of edgeIds) {
             const e = graph.edges[id];
@@ -205,6 +218,7 @@ const edgeCost = (e, mu, crit) => crit === "vegeeau"
             for (let i = coords.length ? 1 : 0; i < c.length; i++) coords.push(c[i]);
             cur = forward ? e.v : e.u;
             length += e.length; aire += e.aire; surface += e.surface; surfaceEau += e.surfaceEau;
+            noiseLen += e.bruitMax * e.length;
             if (e.classeGeneral === "vege" || e.classeGeneral === "vegeeau") lenVege += e.length;
             if (e.classeGeneral === "eau"  || e.classeGeneral === "vegeeau") lenEau  += e.length;
             steps.push({ id, length: e.length, vege: e.vege, classeGeneral: e.classeGeneral });
@@ -213,6 +227,7 @@ const edgeCost = (e, mu, crit) => crit === "vegeeau"
             steps, coords, length, aire, surface,
             score: aire > 0 ? surface / aire : 0,      // Σ surface_vege / Σ aire
             scoreEau: aire > 0 ? surfaceEau / aire : 0,
+            avgBruit: length > 0 ? noiseLen / length : 0,
             classScoreVege: length > 0 ? lenVege / length : 0,
             classScoreEau: length > 0 ? lenEau / length : 0,
             key: edgeIds.join("-")
@@ -286,8 +301,11 @@ const edgeCost = (e, mu, crit) => crit === "vegeeau"
             }
         }
 
+        const isBetter = crit === "bruit"
+            ? (x, y) => x.avgBruit - y.avgBruit
+            : (x, y) => scoreOf(y) - scoreOf(x);
         const uniq = [...new Map(candidates.map(c => [c.key, c])).values()]
-            .sort((x, y) => scoreOf(y) - scoreOf(x) || x.length - y.length);
+            .sort((x, y) => isBetter(x, y) || x.length - y.length);
         const alternatives = [];
         for (const c of uniq) {
             if (alternatives.length >= 3) break;
@@ -311,11 +329,15 @@ const edgeCost = (e, mu, crit) => crit === "vegeeau"
         const waterAlternatives = graph.hasWater
             ? bestAlternatives(graph, src, dst, "eau", fastest, budget).filter(hasWaterRoute)
             : [];
+        const noiseAlternatives = graph.hasNoise
+            ? bestAlternatives(graph, src, dst, "bruit", fastest, budget)
+            : [];
 
         return {
             fastest,
             vegetation: alternatives[0], alternatives,
             water: waterAlternatives[0] || null, waterAlternatives,
+            noise: noiseAlternatives[0] || null, noiseAlternatives,
             tolerance: tol, budget,
             sameRoute: fastest.key === alternatives[0].key
         };
