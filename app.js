@@ -4,7 +4,6 @@ const DATA_DIR = "./donee_emprise/";
 const FILES = {
     // Export du Colab (sortie/troncons_classes.geojson) à copier dans donee_emprise
     troncons:   DATA_DIR + "troncons_classes.geojson",
-    vegetation: DATA_DIR + "vege_haute_emprise.geojson"
 };
 
 // Vue par défaut (Strasbourg) : remplacée par l'emprise des données une fois chargées
@@ -177,13 +176,8 @@ async function fetchGeoJSON(url) {
 
 async function loadData() {
     try {
-        const [troncons, vegetation] = await Promise.all([
-            fetchGeoJSON(FILES.troncons),
-            fetchGeoJSON(FILES.vegetation)
-        ]);
-
+        const troncons = await fetchGeoJSON(FILES.troncons);
         warnIfNotWGS84(troncons,   "tronçons");
-        warnIfNotWGS84(vegetation, "végétation");
 
         graph = Routing.buildGraph(troncons, GRAPH_OPTIONS);
         const stats = `Réseau chargé : ${graph.edges.length} tronçons, ${graph.nodes.length} nœuds ` +
@@ -191,10 +185,8 @@ async function loadData() {
         console.info(stats);
         $("data-stats").textContent = stats;
 
-        map.addSource("vegetation", { type: "geojson", data: vegetation });
         map.addSource("routes",     { type: "geojson", data: troncons });
 
-        addVegetationLayers();
         addRoutesLayers();
         addItineraryLayers();
         setupMapClicks();
@@ -207,7 +199,7 @@ async function loadData() {
         console.error("Erreur de chargement des données :", error);
         showMapMessage(
             "Impossible de charger les données. " +
-            "Vérifie que « troncons_classes.geojson » et « vege_haute_emprise.geojson » sont dans « donee_emprise » " +
+            "Vérifie que « troncons_classes.geojson » sont dans « donee_emprise » " +
             "et que la page est ouverte via un serveur local (ex. : python -m http.server) " +
             "et non en double-cliquant sur index.html."
         );
@@ -1194,10 +1186,9 @@ function emptyCollection() {
     return { type: "FeatureCollection", features: [] };
 }
 
-function fitToData(routes, vegetation) {
+function fitToData(routes) {
     try {
-        const source = routes.features?.length ? routes : vegetation;
-        const [minX, minY, maxX, maxY] = turf.bbox(source);
+        const [minX, minY, maxX, maxY] = turf.bbox(routes);
         if ([minX, minY, maxX, maxY].every(Number.isFinite)) {
             map.fitBounds([[minX, minY], [maxX, maxY]], { padding: 40, duration: 0 });
         }
