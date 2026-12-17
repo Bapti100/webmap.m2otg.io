@@ -263,7 +263,7 @@ function addRoutesLayers() {
 
     map.addLayer({
         id: "routes-casing", type: "line", source: "routes",
-        layout: { "line-cap": "round", "line-join": "round" },
+        layout: { "line-cap": "round", "line-join": "round", visibility: "none" },
         paint: {
             "line-color": "#F7F7F4",
             "line-width": ["interpolate", ["linear"], ["zoom"], 10, 1.5, 14, 4, 18, 9],
@@ -273,7 +273,7 @@ function addRoutesLayers() {
     map.addLayer({
         id: "routes-roads", type: "line", source: "routes",
         filter: ["!", isChemin],
-        layout: { "line-cap": "round", "line-join": "round" },
+        layout: { "line-cap": "round", "line-join": "round", visibility: "none" },
         paint: {
             "line-color": "#23262F",
             "line-width": ["interpolate", ["linear"], ["zoom"], 10, 0.6, 14, 2, 18, 5]
@@ -282,7 +282,7 @@ function addRoutesLayers() {
     map.addLayer({
         id: "routes-chemins", type: "line", source: "routes",
         filter: isChemin,
-        layout: { "line-cap": "butt", "line-join": "round" },
+        layout: { "line-cap": "butt", "line-join": "round", visibility: "none" },
         paint: {
             "line-color": "#8A8438",
             "line-width": ["interpolate", ["linear"], ["zoom"], 10, 0.6, 14, 1.8, 18, 4],
