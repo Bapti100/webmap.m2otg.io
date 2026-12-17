@@ -184,7 +184,7 @@
             <div class="map-br-controls">
               <div class="map-br-buttons">
                 <button type="button" class="map-ctrl-btn" id="btn-toggle-basemap" aria-pressed="false" title="Passer au fond de carte Google Satellite">Fond : OSM</button>
-                <button type="button" class="map-ctrl-btn" id="btn-toggle-troncons" aria-pressed="true" title="Masquer la couche des tronçons">Tronçons</button>
+                <button type="button" class="map-ctrl-btn" id="btn-toggle-troncons" aria-pressed="false" title="Afficher la couche des tronçons">Tronçons</button>
               </div>
               <div class="north" aria-label="Nord">
                 <svg viewBox="0 0 40 56" width="34" height="48" aria-hidden="true">
@@ -194,7 +194,6 @@
               </div>
             </div>
           </div>
-          <p class="itineraires-note">Pourcentage de tronçons appartenant à la classe indiquée (incluant la classe mixte végé + eau).</p>
           <div class="itineraires-bar">
             <button type="button" class="itin-btn itin-vegetation" id="btn-itin-vegetation" data-type="vegetation" disabled>Itinéraire végétation<small>Place le départ et la destination</small></button>
             <button type="button" class="itin-btn itin-eau" id="btn-itin-eau" data-type="eau" disabled>Itinéraire eau<small>Données eau à venir</small></button>
@@ -211,8 +210,8 @@
     <form method="dialog">
       <h3>Base de données (couches)</h3>
       <p class="muted">Afficher ou masquer les couches sur la carte.</p>
-      <label class="layer-row"><input type="checkbox" data-layers="routes-roads" checked><span class="layer-swatch sw-route"></span>Routes</label>
-      <label class="layer-row"><input type="checkbox" data-layers="routes-chemins" checked><span class="layer-swatch sw-chemin"></span>Chemins</label>
+      <label class="layer-row"><input type="checkbox" data-layers="routes-roads"><span class="layer-swatch sw-route"></span>Routes</label>
+      <label class="layer-row"><input type="checkbox" data-layers="routes-chemins"><span class="layer-swatch sw-chemin"></span>Chemins</label>
       <ul class="sources">
         <li><strong>Routes :</strong> BD TOPO (IGN), découpées à chaque intersection.</li>
         <li><strong>Végétation :</strong> données issues d'images satellitaires.</li>
