@@ -151,4 +151,16 @@ h1, h2, h3, .site-title, .calc-title {
 .tour-nav .btn-prev { font: inherit; font-weight: 700; font-size: 0.88rem; color: var(--blue); background: #fff; border: 2px solid var(--blue); border-radius: 999px; cursor: pointer; }
 .tour-nav .btn-prev[hidden] { display: none; }
 .tour-card :focus-visible { outline: 3px solid #f5c542; outline-offset: 2px; border-radius: 8px; }
+html.dark .calc-title,
+html.dark .panel-title,
+html.dark .dialog h3 { color: var(--ink); }
+html.dark .panel { background: #1C201D; border-right-color: var(--line); }
+html.dark .encart { background: #212622; border-color: #364139; }
+html.dark .health { background: #212622; }
+html.dark .itin-rapide { background: var(--rap-light); color: var(--rap-text); }
+html.dark .hero { background: radial-gradient(700px 520px at 10% 8%, rgba(139, 158, 138, 0.16), transparent 62%), #111512; }
+html.dark .tour-card { background: #1C201D; color: var(--text); }
+html.dark .tour-card h3 { color: var(--ink); }
+html.dark .tour-count { background: #2B332D; color: var(--ink); }
+html.dark .tour-nav .btn-prev { background: #1C201D; color: var(--ink); }
 @media (prefers-reduced-motion: reduce) { .tour-spot, .tour-card { transition: none; } }
