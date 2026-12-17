@@ -209,7 +209,8 @@ const edgeCost = (e, mu, crit) => crit === "vegeeau"
     : e.length * (1 + mu * (1 - (crit === "eau" ? e.partEau : e.part)));
 
     function makeRoute(graph, src, edgeIds) {
-        let cur = src, length = 0, aire = 0, surface = 0, surfaceEau = 0, noiseLen = 0, lenVege = 0, lenEau = 0;
+        let cur = src, length = 0, aire = 0, surface = 0, surfaceEau = 0, noiseLen = 0, lenVege = 0, lenEau = 0, costVE = 0;
+        const MU_VEGE_EAU = 10;
         const coords = [], steps = [];
         for (const id of edgeIds) {
             const e = graph.edges[id];
@@ -219,8 +220,10 @@ const edgeCost = (e, mu, crit) => crit === "vegeeau"
             cur = forward ? e.v : e.u;
             length += e.length; aire += e.aire; surface += e.surface; surfaceEau += e.surfaceEau;
             noiseLen += e.bruitMax * e.length;
-            if (e.classeGeneral === "vege" || e.classeGeneral === "vegeeau") lenVege += e.length;
-            if (e.classeGeneral === "eau"  || e.classeGeneral === "vegeeau") lenEau  += e.length;
+            costVE += e.length * (1 + MU_VEGE_EAU * (1 - e.part)) * (1 + MU_VEGE_EAU * (1 - e.partEau));
+            const isMix = e.classeGeneral === "vegeeau" || e.classeGeneral === "vege_eau" || e.classeGeneral === "vege-eau";
+            if (e.classeGeneral === "vege" || isMix) lenVege += e.length;
+            if (e.classeGeneral === "eau"  || isMix) lenEau  += e.length;
             steps.push({ id, length: e.length, vege: e.vege, classeGeneral: e.classeGeneral });
         }
         return {
@@ -228,6 +231,7 @@ const edgeCost = (e, mu, crit) => crit === "vegeeau"
             score: aire > 0 ? surface / aire : 0,      // Σ surface_vege / Σ aire
             scoreEau: aire > 0 ? surfaceEau / aire : 0,
             avgBruit: length > 0 ? noiseLen / length : 0,
+            costVegeEau: length > 0 ? costVE / length : Infinity,
             classScoreVege: length > 0 ? lenVege / length : 0,
             classScoreEau: length > 0 ? lenEau / length : 0,
             key: edgeIds.join("-")
@@ -303,6 +307,8 @@ const edgeCost = (e, mu, crit) => crit === "vegeeau"
 
         const isBetter = crit === "bruit"
             ? (x, y) => x.avgBruit - y.avgBruit
+            : crit === "vegeeau"
+            ? (x, y) => x.costVegeEau - y.costVegeEau
             : (x, y) => scoreOf(y) - scoreOf(x);
         const uniq = [...new Map(candidates.map(c => [c.key, c])).values()]
             .sort((x, y) => isBetter(x, y) || x.length - y.length);
@@ -329,6 +335,9 @@ const edgeCost = (e, mu, crit) => crit === "vegeeau"
         const waterAlternatives = graph.hasWater
             ? bestAlternatives(graph, src, dst, "eau", fastest, budget).filter(hasWaterRoute)
             : [];
+        const vegeWaterAlternatives = (graph.hasWater && waterAlternatives.length)
+            ? bestAlternatives(graph, src, dst, "vegeeau", fastest, budget).filter(hasWaterRoute)
+            : [];
         const noiseAlternatives = graph.hasNoise
             ? bestAlternatives(graph, src, dst, "bruit", fastest, budget)
             : [];
@@ -337,6 +346,7 @@ const edgeCost = (e, mu, crit) => crit === "vegeeau"
             fastest,
             vegetation: alternatives[0], alternatives,
             water: waterAlternatives[0] || null, waterAlternatives,
+            vegeWater: vegeWaterAlternatives[0] || null, vegeWaterAlternatives,
             noise: noiseAlternatives[0] || null, noiseAlternatives,
             tolerance: tol, budget,
             sameRoute: fastest.key === alternatives[0].key
