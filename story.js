@@ -64,7 +64,7 @@
         { title: "Bienvenue dans le calculateur",
           text: "Cette visite présente chaque partie de l’application en quelques étapes. Utilisez « Suivant » ou les flèches du clavier pour avancer." },
         { target: ".map-wrapper", title: "La carte",
-          text: "C’est ici qu’apparaîtront vos itinéraires. Déplacez-la, zoomez, ou cliquez dessus pour choisir un point. La légende en haut à droite rappelle les couleurs des tracés : végétation, eau, végé & eau et rapide." },
+          text: "C’est ici qu’apparaîtront vos itinéraires. Déplacez-la, zoomez, ou cliquez dessus pour choisir un point. La légende en haut à droite s’adapte automatiquement aux tracés affichés." },
         { target: ".itineraires-bar", title: "Les itinéraires",
           text: "Une fois vos points choisis, un bouton s’active pour chaque type d’itinéraire : le plus rapide, à proximité de la végétation, de l’eau, avec le moins de bruit, ou végé & eau. Cliquez sur un bouton ou sur un tracé pour le mettre en évidence." },
         { target: ".panel-top-actions", title: "Accueil et export",
@@ -80,7 +80,7 @@
         { target: ".panel", mode: "ab", title: "Les résultats",
           text: "Quand un itinéraire est sélectionné, ce panneau affiche le type d’environnement le long du trajet (la barre colorée) et la composition des tronçons : végétation, eau, urbain." },
         { target: ".health", mode: "ab", title: "Information santé",
-          text: "Une estimation de la dépense énergétique du trajet, en kilocalories. C’est une valeur indicative, calculée à partir de la distance." },
+          text: "Un tableau estime la dépense énergétique à pied (marche, course) ou à vélo selon la distance. Vous pouvez aussi renseigner votre sexe et votre poids, de façon facultative." },
         { title: "À vous de jouer !",
           text: "Choisissez vos points, puis cliquez sur un itinéraire. Vous pouvez relancer cette visite à tout moment depuis la page de présentation, avec le bouton « Tutoriel »." }
     ];
@@ -185,6 +185,7 @@
     }
 
     $("#btn-tuto").addEventListener("click", open);
+    $("#btn-tuto-calc")?.addEventListener("click", open);
 
     // ─── Pop-up GIF qui suit le curseur sur la liste des itinéraires (page 1) ───
     (function () {
