@@ -26,6 +26,7 @@
       <div class="hero-actions">
         <button type="button" class="btn-blue" id="btn-open-calc">Accéder au calculateur</button>
         <button type="button" class="btn-ghost" id="btn-tuto">Tutoriel</button>
+        <button type="button" class="btn-ghost btn-theme-sync" id="btn-theme-hero" aria-pressed="false" title="Basculer le mode sombre">Mode sombre</button>
       </div>
     </div>
   </header>
@@ -138,49 +139,60 @@
           </div>
           <div class="health">
             <span class="panel-title">Information santé :</span>
-            <p id="health-kcal">Sélectionnez un itinéraire pour estimer votre dépense.</p>
-            <p id="health-pct"></p>
-            <p id="health-note" class="muted"></p>
+            <table class="health-table" aria-label="Dépense énergétique estimée">
+              <thead>
+                <tr>
+                  <th></th>
+                  <th>Marche</th>
+                  <th>Course</th>
+                  <th>Vélo</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th>Kcal dépensées</th>
+                  <td id="kcal-marche">–</td>
+                  <td id="kcal-course">–</td>
+                  <td id="kcal-velo">–</td>
+                </tr>
+                <tr>
+                  <th>% dép. journalières</th>
+                  <td id="pct-marche">–</td>
+                  <td id="pct-course">–</td>
+                  <td id="pct-velo">–</td>
+                </tr>
+              </tbody>
+            </table>
+            <div class="health-inputs">
+              <label class="health-field">Sexe
+                <select id="user-sexe">
+                  <option value="">–</option>
+                  <option value="homme">Homme</option>
+                  <option value="femme">Femme</option>
+                </select>
+              </label>
+              <label class="health-field">Poids
+                <span class="health-kg"><input type="number" id="user-poids" min="20" max="250" step="1" inputmode="numeric" placeholder="70"> kg</span>
+              </label>
+            </div>
+            <p id="health-note" class="muted">Calculé pour un homme moyen (70 kg).</p>
           </div>
         </aside>
 
         <main class="main">
-          <h2 class="calc-title">Calculateur par apprentissage IA quantique d'itinéraire en reconnection avec la nature</h2>
+          <div class="calc-header">
+            <h2 class="calc-title">Calculateur par apprentissage IA quantique d'itinéraire en reconnection avec la nature</h2>
+            <div class="calc-header-actions">
+              <button type="button" class="btn-icon btn-theme-sync" id="btn-toggle-theme" aria-pressed="false" title="Activer le mode sombre" aria-label="Activer le mode sombre">
+                <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.389 5.389 0 0 1-4.4 2.26 5.403 5.403 0 0 1-3.14-9.8c-.44-.06-.9-.1-1.36-.1z"/></svg>
+              </button>
+              <button type="button" class="btn-icon" id="btn-tuto-calc" title="Lancer le tutoriel" aria-label="Lancer le tutoriel">?</button>
+            </div>
+          </div>
           <div class="map-wrapper">
             <div id="map"></div>
             <div id="map-message" class="map-message" hidden></div>
-            <div class="legend" aria-label="Légende">
-              <div class="legend-row">
-                <span class="legend-lines" aria-hidden="true">
-                  <i style="background:#378042"></i><i style="background:#16701E"></i><i style="background:#055E0C"></i>
-                </span>
-                Itinéraire végétation
-              </div>
-              <div class="legend-row">
-                <span class="legend-lines" aria-hidden="true">
-                  <i style="background:#11BCF2"></i><i style="background:#78E1FF"></i><i style="background:#007296"></i>
-                </span>
-                Itinéraire eau
-              </div>
-              <div class="legend-row">
-                <span class="legend-lines" aria-hidden="true">
-                  <i style="background:#8E44AD"></i><i style="background:#B370CF"></i><i style="background:#5B2C6F"></i>
-                </span>
-                Itinéraire calme
-              </div>
-              <div class="legend-row">
-                <span class="legend-lines" aria-hidden="true">
-                  <i style="background:#F2E3A0"></i><i style="background:#C7B767"></i><i style="background:#D6B920"></i>
-                </span>
-                Itinéraire végé &amp; eau
-              </div>
-              <div class="legend-row">
-                <span class="legend-lines" aria-hidden="true">
-                  <i style="background:#3a3d47"></i>
-                </span>
-                Itinéraire rapide
-              </div>
-            </div>
+            <div class="legend" id="map-legend" aria-label="Légende"></div>
             <div class="map-br-controls">
               <div class="map-br-buttons">
                 <button type="button" class="map-ctrl-btn" id="btn-toggle-basemap" aria-pressed="false" title="Passer au fond de carte Google Satellite">Fond : OSM</button>
@@ -199,7 +211,7 @@
             <button type="button" class="itin-btn itin-eau" id="btn-itin-eau" data-type="eau" disabled>Itinéraire eau<small>Données eau à venir</small></button>
             <button type="button" class="itin-btn itin-bruit" id="btn-itin-bruit" data-type="bruit" disabled>Itinéraire calme<small>Place le départ et la destination</small></button>
             <button type="button" class="itin-btn itin-rapide" id="btn-itin-rapide" data-type="rapide" disabled>Itinéraire rapide<small>Place le départ et la destination</small></button>
-            <button type="button" class="itin-btn itin-vegeeau" id="btn-itin-vegeeau" data-type="vegeeau" disabled>Itinéraire végé &amp; eau<small>Place le point de départ</small></button>
+            <button type="button" class="itin-btn itin-vegeeau" id="btn-itin-vegeeau" data-type="vegeeau" disabled>Itinéraire végé &amp; eau<small>Place le départ et la destination</small></button>
           </div>
         </main>
       </section>
@@ -210,6 +222,7 @@
     <form method="dialog">
       <h3>Base de données (couches)</h3>
       <p class="muted">Afficher ou masquer les couches sur la carte.</p>
+      <label class="layer-row"><input type="checkbox" data-layers="ems-outline" checked><span class="layer-swatch sw-ems"></span>Emprise EMS</label>
       <label class="layer-row"><input type="checkbox" data-layers="routes-roads"><span class="layer-swatch sw-route"></span>Routes</label>
       <label class="layer-row"><input type="checkbox" data-layers="routes-chemins"><span class="layer-swatch sw-chemin"></span>Chemins</label>
       <ul class="sources">
