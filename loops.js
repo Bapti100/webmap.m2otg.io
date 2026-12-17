@@ -300,8 +300,17 @@
         return { archive, pool: [...pool.values()], iterations, timedOut, ms: now() - t0, nEdgesG: seenEdge.size };
     }
 
-    // Score d'une marche : Σ surface / Σ aire pour « vege » / « eau », ou moyenne pondérée de bruit_max pour « bruit »
+    // Score d'une marche : Σ surface / Σ aire pour « vege » / « eau », moyenne de bruit_max pour « bruit », ou coût combiné pour « vegeeau »
     function scoreCrit(graph, c, crit) {
+        if (crit === "vegeeau") {
+            let L = 0, cost = 0;
+            for (const id of c.walk.edges) {
+                const e = graph.edges[id];
+                L += e.length;
+                cost += e.length * (1 + 10 * (1 - e.part)) * (1 + 10 * (1 - e.partEau));
+            }
+            return L > 0 ? cost / L : Infinity;
+        }
         if (crit === "bruit") {
             let L = 0, b = 0;
             for (const id of c.walk.edges) {
@@ -429,7 +438,7 @@
             if (!cands.length) cands = res.pool.filter(c => c.f1 <= 2 * tol);          // on élargit la fenêtre
             if (!cands.length) cands = [res.archive.slice().sort((a, b) => a.f1 - b.f1 || a.f2 - b.f2)[0]];
             const best = cands.map(c => ({ c, sc: scoreCrit(graph, c, crit) }))
-                              .sort((x, y) => (crit === "bruit" ? x.sc - y.sc : y.sc - x.sc) || x.c.f2 - y.c.f2)[0].c;
+                              .sort((x, y) => ((crit === "bruit" || crit === "vegeeau") ? x.sc - y.sc : y.sc - x.sc) || x.c.f2 - y.c.f2)[0].c;
             const r = Routing.makeRoute(graph, src, best.walk.edges);
             r.f1 = best.f1; r.f2 = best.f2; r.detour = r.length - fastest.length;
             stats[crit] = { nStart: starts.length, nEvaluated: res.pool.length, nCandidates: cands.length, iterations: res.iterations, timedOut: res.timedOut };
@@ -439,9 +448,11 @@
         const vegetation = solve("vege");
         const rawWater = graph.hasWater ? solve("eau") : null;
         const water = Routing.hasWaterRoute(rawWater) ? rawWater : null;
+        const rawVegeWater = (graph.hasWater && water) ? solve("vegeeau") : null;
+        const vegeWater = Routing.hasWaterRoute(rawVegeWater) ? rawVegeWater : null;
         const noise = graph.hasNoise ? solve("bruit") : null;
         stats.ms = now() - t0;
-        return { fastest, target: T, tolerance: tol, vegetation, water, noise, stats };
+        return { fastest, target: T, tolerance: tol, vegetation, water, vegeWater, noise, stats };
     }
 
     // ─── 4) Point d'entrée ─────────────────────────────────────────────────────
