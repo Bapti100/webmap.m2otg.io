@@ -3,7 +3,8 @@
 const DATA_DIR = "./donee_emprise/";
 const FILES = {
     // Export du Colab (sortie/troncons_classes.geojson) à copier dans donee_emprise
-    troncons: DATA_DIR + "troncons_classes.geojson"
+    troncons: DATA_DIR + "troncons_classes.geojson",
+    ems:      DATA_DIR + "ems_limite.geojson"
 };
 
 // Vue par défaut (Strasbourg) : remplacée par l'emprise des données une fois chargées
@@ -23,13 +24,13 @@ const GRAPH_OPTIONS = {
 const MARKER_COLORS = { depart: "#4D7C0F", arrivee: "#ABA549" };
 
 // Couleur du tracé selon le type d'itinéraire choisi (même teinte que les boutons)
-const ROUTE_COLORS = { vegetation: "#378042", eau: "#11BCF2", bruit: "#8E44AD", rapide: "#3a3d47" };   // A → B
+const ROUTE_COLORS = { vegetation: "#378042", eau: "#11BCF2", bruit: "#8E44AD", vegeeau: "#5E052A", rapide: "#3a3d47" };   // A → B
 
 // Couleurs des itinéraires : 1er / 2e / 3e « végétation », « eau », « calme (bruit) », « végé & eau »
 const VEG_COLORS     = ["#378042", "#16701E", "#055E0C"];
 const EAU_COLORS     = ["#11BCF2", "#78E1FF", "#007296"];
 const BRUIT_COLORS   = ["#8E44AD", "#B370CF", "#5B2C6F"];
-const VEGEEAU_COLORS = ["#F2E3A0", "#C7B767", "#D6B920"];
+const VEGEEAU_COLORS = ["#5E052A", "#944060", "#BF7894"];
 
 // loops.js est chargé ici : pas besoin de modifier index.html
 if (typeof Loops === "undefined") {
@@ -37,13 +38,31 @@ if (typeof Loops === "undefined") {
     sc.src = "loops.js";
     document.head.appendChild(sc);
 }
-// Mode boucle : 4 boutons (végétation, eau, calme, végé & eau) avec menu de 3 boucles ; A → B : 4 boutons (végétation, eau, calme, rapide).
+// Mode boucle : 4 boutons (végétation, eau, calme, végé & eau) avec menu de 3 boucles ; A → B : 5 boutons.
 // Style ajouté ici pour ne pas toucher au CSS.
 {
     const st = document.createElement("style");
     st.textContent = `
         .itineraires-bar { position: relative; }
-        .itineraires-bar[data-mode="ab"] #btn-itin-vegeeau { display: none; }
+        .itineraires-bar #btn-itin-rapide { order: 99; }
+        .ems-mask {
+            position: absolute; inset: 0; pointer-events: none;
+            --mask-veil: rgba(255, 255, 255, 0.55);   /* éclaircissement de l'extérieur */
+            --mask-shadow: rgba(62, 92, 70, 0.75);    /* couleur de l'ombre à la limite */
+            --mask-shadow-width: 36px;                /* largeur de l'ombre */
+            --mask-shadow-blur: 11px;                 /* douceur du dégradé */
+            background: var(--mask-veil);
+        }
+        .ems-mask[hidden] { display: none; }
+        .ems-mask svg {
+            width: 100%; height: 100%; display: block; overflow: visible;
+            filter: blur(var(--mask-shadow-blur));
+        }
+        .ems-mask path {
+            fill: none; stroke: var(--mask-shadow);
+            stroke-width: var(--mask-shadow-width); stroke-linejoin: round;
+        }
+        html.dark .ems-mask { --mask-veil: rgba(20, 22, 28, 0.55); --mask-shadow: rgba(0, 0, 0, 0.8); }
         .itineraires-bar[data-mode="loop"] #btn-itin-rapide { display: none; }
         .itin-menu {
             position: absolute; bottom: calc(100% + 6px); z-index: 20;
@@ -67,9 +86,11 @@ if (typeof Loops === "undefined") {
 const ANIMATION_MS = 1000;           // durée d'apparition du tracé
 
 // Estimation de la dépense énergétique (marche) : valeurs indicatives
-const KCAL_PER_KG_PER_KM = 0.75;     // ≈ 0,75 kcal par kg et par km à pied (voir README, partie 3.6)
-const DAILY_KCAL_REF     = 2000;     // dépense journalière de référence (sans âge / taille / sexe)
-const DEFAULT_WEIGHT_KG  = 70;
+const ACTIVITY_RATES = { marche: 0.75, course: 1.0, velo: 0.30 };
+const DAILY_KCAL_REF = { default: 2000, homme: 2500, femme: 2000 };
+const DEFAULT_WEIGHT = { default: 70, homme: 70, femme: 60 };
+const RECENT_ADDR_KEY = "itineraire_recent_addresses";
+const THEME_KEY       = "itineraire_dark_mode";
 
 let map;
 let graph  = null;                   // graphe de routage (routing.js)
@@ -132,6 +153,7 @@ document.addEventListener("DOMContentLoaded", () => {
     setupPages();
     setupDataDialog();
     setupMapControls();
+    setupThemeToggle();
     setupModeSwitch();
     setupPickButtons();
     setupAddressSearch();
@@ -139,6 +161,8 @@ document.addEventListener("DOMContentLoaded", () => {
     setupExportButton();
     setupLoopSlider();
     setupDetourControls();
+    setupHealthInputs();
+    updateLegend();
 });
 
 // ─── PAGES (slide accueil ↔ calculateur) ───────────────────────────────────────
@@ -168,6 +192,8 @@ function setupDataDialog() {
 function applyLayerToggle(box) {
     const visibility = box.checked ? "visible" : "none";
     box.dataset.layers.split(",").forEach(id => {
+        // « ems-outline » (case de index.html) pilote le masque hors EMS
+        if (id === "ems-outline") { if (emsMask) emsMask.hidden = !box.checked; return; }
         if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", visibility);
     });
     // Le liseré blanc est partagé par « Routes » et « Chemins » : visible si l'un des deux l'est
@@ -189,6 +215,23 @@ function syncTronconsButton(visible) {
     btn.title = visible ? "Masquer la couche des tronçons" : "Afficher la couche des tronçons";
 }
 
+let basemapMode = "osm";
+
+function setBasemap(mode) {
+    basemapMode = mode;
+    if (map) {
+        if (map.getLayer("osm"))       map.setLayoutProperty("osm",       "visibility", mode === "osm" ? "visible" : "none");
+        if (map.getLayer("satellite")) map.setLayoutProperty("satellite", "visibility", mode === "satellite" ? "visible" : "none");
+    }
+    const btn = $("btn-toggle-basemap");
+    if (!btn) return;
+    const labels = { osm: "Fond : OSM", satellite: "Fond : Satellite" };
+    const nextTips = { osm: "Passer au fond Google Satellite", satellite: "Passer au fond OpenStreetMap" };
+    btn.setAttribute("aria-pressed", String(mode !== "osm"));
+    btn.textContent = labels[mode];
+    btn.title = nextTips[mode];
+}
+
 function setupMapControls() {
     const btnTroncons = $("btn-toggle-troncons");
     if (btnTroncons) {
@@ -203,16 +246,31 @@ function setupMapControls() {
 
     const btnBasemap = $("btn-toggle-basemap");
     if (btnBasemap) {
-        let isSat = false;
+        const order = ["osm", "satellite"];
         btnBasemap.addEventListener("click", () => {
-            isSat = !isSat;
-            if (map.getLayer("osm"))       map.setLayoutProperty("osm",       "visibility", isSat ? "none" : "visible");
-            if (map.getLayer("satellite")) map.setLayoutProperty("satellite", "visibility", isSat ? "visible" : "none");
-            btnBasemap.setAttribute("aria-pressed", String(isSat));
-            btnBasemap.textContent = isSat ? "Fond : Satellite" : "Fond : OSM";
-            btnBasemap.title = isSat ? "Passer au fond de carte OpenStreetMap" : "Passer au fond de carte Google Satellite";
+            const next = order[(order.indexOf(basemapMode) + 1) % order.length];
+            setBasemap(next);
         });
     }
+}
+
+function applyTheme(dark) {
+    document.documentElement.classList.toggle("dark", dark);
+    try { localStorage.setItem(THEME_KEY, dark ? "1" : "0"); } catch {}
+    document.querySelectorAll(".btn-theme-sync").forEach(btn => {
+        btn.setAttribute("aria-pressed", String(dark));
+        if (btn.id === "btn-theme-hero") btn.textContent = dark ? "Mode clair" : "Mode sombre";
+        else btn.title = dark ? "Passer en mode clair" : "Activer le mode sombre";
+    });
+}
+
+function setupThemeToggle() {
+    let initial = false;
+    try { initial = localStorage.getItem(THEME_KEY) === "1"; } catch {}
+    applyTheme(initial);
+    document.querySelectorAll(".btn-theme-sync").forEach(btn => {
+        btn.addEventListener("click", () => applyTheme(!document.documentElement.classList.contains("dark")));
+    });
 }
 
 // ─── CHARGEMENT DES DONNÉES ────────────────────────────────────────────────────
@@ -225,9 +283,13 @@ async function fetchGeoJSON(url) {
 
 async function loadData() {
     try {
-        const troncons = await fetchGeoJSON(FILES.troncons);
+        const [troncons, ems] = await Promise.all([
+            fetchGeoJSON(FILES.troncons),
+            fetchGeoJSON(FILES.ems).catch(err => { console.warn("Emprise EMS non chargée :", err); return null; })
+        ]);
 
         warnIfNotWGS84(troncons, "tronçons");
+        if (ems) warnIfNotWGS84(ems, "emprise EMS");
 
         graph = Routing.buildGraph(troncons, GRAPH_OPTIONS);
         const stats = `Réseau chargé : ${graph.edges.length} tronçons, ${graph.nodes.length} nœuds ` +
@@ -235,6 +297,7 @@ async function loadData() {
         console.info(stats);
         $("data-stats").textContent = stats;
 
+        if (ems) addEmsMask(ems);
         map.addSource("routes", { type: "geojson", data: troncons });
 
         addRoutesLayers();
@@ -244,7 +307,7 @@ async function loadData() {
         // Applique l'état des cases cochées avant le chargement
         document.querySelectorAll("#dialog-data input[data-layers]").forEach(applyLayerToggle);
 
-        fitToData(troncons);
+        fitToData(ems || troncons, troncons);
     } catch (error) {
         console.error("Erreur de chargement des données :", error);
         showMapMessage(
@@ -257,6 +320,64 @@ async function loadData() {
 }
 
 // ─── COUCHES ───────────────────────────────────────────────────────────────────
+
+// Masque hors EMS, façon plugin « Mask » de QGIS : extérieur éclairci + ombre en dégradé le long de la limite.
+// Le clip-path (percé à l'emplacement des communes) ne laisse voir que la moitié extérieure de l'ombre.
+// Recalculé à chaque déplacement de la carte.
+let emsMask = null;
+
+function emsOuterRings(geojson) {
+    const polys = [], lines = [];
+    turf.flattenEach(geojson, f => {
+        const t = f.geometry && f.geometry.type;
+        if (t === "Polygon") polys.push(turf.polygon(f.geometry.coordinates));
+        else if (t === "LineString") lines.push(turf.lineString(f.geometry.coordinates));
+    });
+    if (!polys.length && lines.length) {
+        try { polys.push(...turf.polygonize(turf.featureCollection(lines)).features); }
+        catch (err) { console.warn("Limites EMS non polygonisables :", err); }
+    }
+    if (!polys.length) return [];
+
+    // Fusion des communes en une seule emprise (pas de limites internes)
+    let parts = polys;
+    try {
+        const merged = polys.reduce((acc, p) => turf.union(acc, p));
+        parts = turf.flatten(merged).features;
+    } catch (err) {
+        console.warn("Fusion des communes impossible, masque par commune :", err);
+    }
+    // Anneaux extérieurs seulement : les micro-trous entre communes sont ignorés
+    return parts.map(p => p.geometry.coordinates[0]);
+}
+
+function addEmsMask(ems) {
+    const rings = emsOuterRings(ems);
+    if (!rings.length) { console.warn("Aucun polygone dans l'emprise EMS : masque non créé."); return; }
+
+    emsMask = document.createElement("div");
+    emsMask.className = "ems-mask";
+    emsMask.setAttribute("aria-hidden", "true");
+    emsMask.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg"><path/></svg>';
+    const outline = emsMask.querySelector("path");
+    map.getCanvas().after(emsMask);          // au-dessus de la carte, sous les marqueurs
+
+    const update = () => {
+        const { clientWidth: w, clientHeight: h } = map.getContainer();
+        let d = "";
+        for (const ring of rings) {
+            d += ring.map((c, i) => {
+                const p = map.project([c[0], c[1]]);
+                return `${i ? "L" : "M"}${p.x.toFixed(1)} ${p.y.toFixed(1)}`;
+            }).join("") + "Z";
+        }
+        outline.setAttribute("d", d);
+        emsMask.style.clipPath = `path(evenodd, "M-10 -10H${w + 10}V${h + 10}H-10Z${d}")`;
+    };
+    map.on("move", update);
+    map.on("resize", update);
+    update();
+}
 
 function addRoutesLayers() {
     const isChemin = ["==", ["get", "nature"], "Chemin"];
@@ -585,6 +706,21 @@ function setupAddressSearch() {
     Object.keys(PICK_UI).forEach(kind => attachAddressSearch(kind));
 }
 
+function loadRecentAddresses() {
+    try {
+        const raw = localStorage.getItem(RECENT_ADDR_KEY);
+        const arr = raw ? JSON.parse(raw) : [];
+        return Array.isArray(arr) ? arr : [];
+    } catch { return []; }
+}
+
+function saveRecentAddress(entry) {
+    if (!entry || !entry.label || !Number.isFinite(entry.lon) || !Number.isFinite(entry.lat)) return;
+    const list = loadRecentAddresses().filter(r => r.label !== entry.label);
+    list.unshift({ label: entry.label, context: entry.context || "", lon: entry.lon, lat: entry.lat });
+    try { localStorage.setItem(RECENT_ADDR_KEY, JSON.stringify(list.slice(0, 5))); } catch {}
+}
+
 function attachAddressSearch(kind) {
     const input = $(PICK_UI[kind].input);
     const list  = $(`suggestions-${kind}`);
@@ -614,8 +750,14 @@ function attachAddressSearch(kind) {
         input.setAttribute("aria-expanded", "true");
     };
 
-    const render = () => {
+    const render = (header = "") => {
         list.innerHTML = "";
+        if (header) {
+            const h = document.createElement("li");
+            h.className = "status";
+            h.textContent = header;
+            list.appendChild(h);
+        }
         suggestions.forEach((s, i) => {
             const li = document.createElement("li");
             li.id = `sugg-${kind}-${i}`;
@@ -635,20 +777,31 @@ function attachAddressSearch(kind) {
         setActive(-1);
     };
 
+    const optionItems = () => [...list.querySelectorAll('li[role="option"]')];
+
     const setActive = i => {
         active = i;
-        [...list.children].forEach((li, j) => li.classList.toggle("active", j === i));
-        if (i >= 0) {
+        const opts = optionItems();
+        opts.forEach((li, j) => li.classList.toggle("active", j === i));
+        if (i >= 0 && opts[i]) {
             input.setAttribute("aria-activedescendant", `sugg-${kind}-${i}`);
-            list.children[i].scrollIntoView({ block: "nearest" });
+            opts[i].scrollIntoView({ block: "nearest" });
         } else {
             input.removeAttribute("aria-activedescendant");
         }
     };
 
+    const showRecents = () => {
+        const recents = loadRecentAddresses();
+        if (!recents.length) { close(); return; }
+        suggestions = recents;
+        render("Adresses récentes");
+    };
+
     const choose = i => {
         const s = suggestions[i];
         if (!s) return;
+        saveRecentAddress(s);
         close();
         usePoint(kind, s.lon, s.lat, s.label);
     };
@@ -659,6 +812,7 @@ function attachAddressSearch(kind) {
         abortCtl?.abort();
         abortCtl = new AbortController();
 
+        if (!text.trim()) { showRecents(); return; }
         if (text.trim().length < Geocoding.MIN_CHARS || Geocoding.parseCoordinates(text)) { close(); return; }
 
         renderStatus("Recherche…");
@@ -680,6 +834,7 @@ function attachAddressSearch(kind) {
 
     input.addEventListener("input", () => {
         clearTimeout(timer);
+        if (!input.value.trim()) { showRecents(); return; }
         timer = setTimeout(runSearch, SEARCH_DEBOUNCE_MS);
     });
 
@@ -698,13 +853,17 @@ function attachAddressSearch(kind) {
             if (coords) { close(); usePoint(kind, coords.lon, coords.lat, null); return; }
 
             if (active >= 0) { choose(active); return; }
+            if (input.value.trim().length < Geocoding.MIN_CHARS) return;
             if (!suggestions.length) await runSearch();   // Entrée avant la fin du délai : on lance tout de suite
             if (suggestions.length) choose(0);            // sinon : première suggestion
         }
     });
 
     input.addEventListener("blur", () => setTimeout(close, 120));
-    input.addEventListener("focus", () => { if (pick.mode) stopPick(); });
+    input.addEventListener("focus", () => {
+        if (pick.mode) stopPick();
+        if (!input.value.trim()) showRecents();
+    });
 }
 
 // Point obtenu par une adresse ou des coordonnées saisies
@@ -773,14 +932,14 @@ function computeIfReady() {
         return;
     }
 
-    // A → B : végétation, eau (si présente), calme (si données bruit) et le plus rapide
+    // A → B : végétation, eau (si présente), calme, végé & eau (si eau présente) et le plus rapide
     result = {
         loop: false,
         groups: {
             vegetation: [{ route: res.vegetation, color: ROUTE_COLORS.vegetation, label: "Végétation" }],
             eau:        res.water ? [{ route: res.water, color: ROUTE_COLORS.eau, label: "Eau" }] : [],
             bruit:      res.noise ? [{ route: res.noise, color: ROUTE_COLORS.bruit, label: "Moins de bruit" }] : [],
-            vegeeau:    [],
+            vegeeau:    res.vegeWater ? [{ route: res.vegeWater, color: ROUTE_COLORS.vegeeau, label: "Végé & eau" }] : [],
             rapide:     [{ route: res.fastest, color: ROUTE_COLORS.rapide, label: "Le plus rapide" }]
         }
     };
@@ -807,7 +966,7 @@ function computeDetourIfReady(depart, arrivee, km) {
                 vegetation: [{ route: d.vegetation, color: ROUTE_COLORS.vegetation, label: "Végétation" + plus(d.vegetation) }],
                 eau:        d.water ? [{ route: d.water, color: ROUTE_COLORS.eau, label: "Eau" + plus(d.water) }] : [],
                 bruit:      d.noise ? [{ route: d.noise, color: ROUTE_COLORS.bruit, label: "Moins de bruit" + plus(d.noise) }] : [],
-                vegeeau:    [],
+                vegeeau:    d.vegeWater ? [{ route: d.vegeWater, color: ROUTE_COLORS.vegeeau, label: "Végé & eau" + plus(d.vegeWater) }] : [],
                 rapide:     [{ route: d.fastest, color: ROUTE_COLORS.rapide, label: "Le plus rapide" }]
             }
         };
@@ -825,10 +984,9 @@ function resetSelectionUI() {
     closeMenu();
     document.querySelectorAll("#page-calc .itin-btn").forEach(b => b.classList.remove("active"));
     $("env-section").hidden = true;
-    $("health-kcal").textContent = "Sélectionnez un itinéraire pour estimer votre dépense.";
-    $("health-pct").textContent = "";
-    $("health-note").textContent = "";
+    updateHealth(null);
     updateExportButton();
+    updateLegend();
 }
 
 // Après un calcul : met à jour les boutons et affiche le meilleur itinéraire de chaque catégorie
@@ -837,6 +995,7 @@ function afterCompute() {
     updateItineraryButtons(result);
     showRoutes(null, 0, false);
     fitToRoutes(shownItems(null).map(it => it.alt.route));
+    updateLegend();
 }
 
 const groupAlts = g => (result && result.groups[g]) || [];
@@ -979,10 +1138,65 @@ function activateGroup(group, index, withMenu) {
 
     const route = alts[state.variant].route;
     showRoutes(group, state.variant, true);
-    if (group !== "bruit") updateEnvironment(group, route);
+    updateEnvironment(group, route);
     updateHealth(route);
     updateExportButton();
+    updateLegend();
     if (result.loop) { renderMenu(group); if (withMenu) openMenu(group); }
+}
+
+const LEGEND_AB_META = [
+    ["vegetation", ROUTE_COLORS.vegetation, "Itinéraire végétation"],
+    ["eau",        ROUTE_COLORS.eau,        "Itinéraire eau"],
+    ["bruit",      ROUTE_COLORS.bruit,      "Itinéraire calme"],
+    ["vegeeau",    ROUTE_COLORS.vegeeau,    "Itinéraire végé & eau"],
+    ["rapide",     ROUTE_COLORS.rapide,     "Itinéraire rapide"]
+];
+
+const LEGEND_LOOP_META = [
+    ["vegetation", VEG_COLORS[0],     "Itinéraire végétation"],
+    ["eau",        EAU_COLORS[0],     "Itinéraire eau"],
+    ["bruit",      BRUIT_COLORS[0],   "Itinéraire calme"],
+    ["vegeeau",    VEGEEAU_COLORS[0], "Itinéraire végé & eau"]
+];
+
+function updateLegend() {
+    const el = $("map-legend");
+    if (!el) return;
+    el.innerHTML = "";
+
+    const addRow = (colors, label) => {
+        const row = document.createElement("div");
+        row.className = "legend-row";
+        const lines = document.createElement("span");
+        lines.className = "legend-lines";
+        lines.setAttribute("aria-hidden", "true");
+        colors.forEach(c => {
+            const i = document.createElement("i");
+            i.style.background = c;
+            lines.appendChild(i);
+        });
+        row.appendChild(lines);
+        row.appendChild(document.createTextNode(label));
+        el.appendChild(row);
+    };
+
+    if (state.mode === "loop") {
+        if (state.selected && result && groupAlts(state.selected).length) {
+            groupAlts(state.selected).forEach(alt => addRow([alt.color], alt.label));
+            return;
+        }
+        const entries = result
+            ? LEGEND_LOOP_META.filter(([g]) => groupAlts(g).length)
+            : LEGEND_LOOP_META;
+        entries.forEach(([, color, label]) => addRow([color], label));
+        return;
+    }
+
+    const entries = result
+        ? LEGEND_AB_META.filter(([g]) => groupAlts(g).length)
+        : LEGEND_AB_META;
+    entries.forEach(([, color, label]) => addRow([color], label));
 }
 
 // ─── ANIMATION DU TRACÉ (≈ 1 s) ────────────────────────────────────────────────
@@ -1161,14 +1375,47 @@ function renderTreemap(parts) {
     });
 }
 
-function updateHealth(route) {
-    const km   = route.length / 1000;
-    const kcal = Math.round(KCAL_PER_KG_PER_KM * DEFAULT_WEIGHT_KG * km);
-    const pct  = Math.round(kcal / DAILY_KCAL_REF * 100);
+function setupHealthInputs() {
+    const refresh = () => {
+        const cur = getSelectedItinerary();
+        updateHealth(cur ? cur.route : null);
+    };
+    $("user-sexe")?.addEventListener("change", refresh);
+    $("user-poids")?.addEventListener("input", refresh);
+    updateHealth(null);
+}
 
-    $("health-kcal").textContent = `Kcal dépensées : ${kcal}.`;
-    $("health-pct").textContent  = `Représente ${pct} % de vos dépenses journalières en plus.`;
-    $("health-note").textContent = `Calculé pour un homme moyen (${DEFAULT_WEIGHT_KG} kg).`;
+function updateHealth(route) {
+    const sexe = $("user-sexe")?.value || "";
+    const rawW = parseFloat($("user-poids")?.value);
+    const hasW = Number.isFinite(rawW) && rawW > 0;
+    const kg   = hasW ? rawW : (DEFAULT_WEIGHT[sexe] || DEFAULT_WEIGHT.default);
+    const ref  = DAILY_KCAL_REF[sexe] || DAILY_KCAL_REF.default;
+
+    if (!route) {
+        ["marche", "course", "velo"].forEach(act => {
+            if ($(`kcal-${act}`)) $(`kcal-${act}`).textContent = "–";
+            if ($(`pct-${act}`))  $(`pct-${act}`).textContent  = "–";
+        });
+    } else {
+        const km = route.length / 1000;
+        Object.entries(ACTIVITY_RATES).forEach(([act, rate]) => {
+            const kcal = Math.round(rate * kg * km);
+            const pct  = Math.round((kcal / ref) * 100);
+            if ($(`kcal-${act}`)) $(`kcal-${act}`).textContent = `${kcal}`;
+            if ($(`pct-${act}`))  $(`pct-${act}`).textContent  = `${pct} %`;
+        });
+    }
+
+    const noteEl = $("health-note");
+    if (!noteEl) return;
+    if (hasW) {
+        noteEl.textContent = `Calculé pour ${Math.round(kg)} kg${sexe ? ` (${sexe})` : ""}.`;
+    } else if (sexe === "femme") {
+        noteEl.textContent = `Calculé pour une femme moyenne (${kg} kg).`;
+    } else {
+        noteEl.textContent = `Calculé pour un homme moyen (${kg} kg).`;
+    }
 }
 
 // ─── EXPORT GPX ────────────────────────────────────────────────────────────────
@@ -1270,10 +1517,11 @@ function emptyCollection() {
     return { type: "FeatureCollection", features: [] };
 }
 
-function fitToData(routes) {
+function fitToData(primary, fallback) {
     try {
-        if (!routes?.features?.length) return;
-        const [minX, minY, maxX, maxY] = turf.bbox(routes);
+        const source = primary?.features?.length ? primary : fallback;
+        if (!source?.features?.length) return;
+        const [minX, minY, maxX, maxY] = turf.bbox(source);
         if ([minX, minY, maxX, maxY].every(Number.isFinite)) {
             map.fitBounds([[minX, minY], [maxX, maxY]], { padding: 40, duration: 0 });
         }
@@ -1321,3 +1569,4 @@ function escapeHtml(str) {
         "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
     }[c]));
 }
+
