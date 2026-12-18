@@ -24,6 +24,10 @@ html.calc-locked .hero { display: none; }
 .hr-eau    { background: var(--eau-light); color: var(--eau-text); }
 .hr-air    { background: #E0E0D4; color: #4a4437; }
 .hero .btn-blue { padding: 12px 34px; font-size: 1rem; }
+.hero-credits {
+    position: absolute; left: 0; right: 0; bottom: 14px; z-index: 1;
+    text-align: center; font-size: 0.74rem; color: rgba(247, 247, 244, 0.7);
+}
 .scroll-hint { font-size: 0.82rem; color: var(--muted); text-decoration: none; }
 .scroll-hint:hover { color: var(--blue); }
 
@@ -41,7 +45,7 @@ h1, h2, h3, .site-title, .calc-title {
 .calc-title { font-size: clamp(1.05rem, 1.6vw, 1.35rem); color: var(--forest); }
 .dialog h3 { font-size: 1.4rem; color: var(--forest); }
 
-.btn-blue { font-weight: 700; border-width: 2px; border-radius: 999px; padding: 9px 26px; box-shadow: 0 4px 12px rgba(104, 123, 103, 0.28); }
+.btn-blue { font-weight: 700; border-width: 2px; border-radius: 999px; padding: 9px 26px; box-shadow: 0 4px 12px rgba(40, 65, 6, 0.28); }
 .btn-blue:hover { transform: translateY(-1px); }
 .seg { border-width: 2px; border-radius: 999px; }
 .seg-btn { font-weight: 700; }
