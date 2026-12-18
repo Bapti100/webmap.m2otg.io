@@ -11,7 +11,7 @@ Deux modes :
 
 > État actuel : tout est calculé dans le navigateur. Le critère **eau** s'active automatiquement dès que `troncons_classes.geojson`
 > contient les champs d'eau (voir [2.3](#23-champs-de-troncons_classesgeojson-utilisés-par-le-calcul)) ; tant que ce n'est pas le cas, le bouton est désactivé
-> (voir [Limites](#4-limites) et [Suite](#5-suite)).
+> (voir [Limites](#4-limites)).
 
 ---
 
@@ -20,18 +20,18 @@ Deux modes :
 ```
 index.html              Pages : présentation + calculateur
 style.css, story.css    Mise en forme
-app.js                  Interface : carte, pointage, boutons, panneaux, animation, export GPX
+app.js                  Interface : carte, pointage, boutons, panneaux, animation, export GPX, masque hors emprise
 routing.js              Graphe + itinéraires départ → arrivée (Dijkstra, relaxation de Lagrange)
 loops.js                Boucles de longueur fixée et détour imposé (recherche locale de Pareto) ; chargé par app.js
 geocoding.js            Recherche d'adresse → latitude / longitude
 story.js                Page de présentation et tutoriel guidé
 donee_emprise/
   troncons_classes.geojson     Tronçons routiers avec part de végétation (export du Colab)
-  vege_haute_emprise.geojson   Polygone de végétation (affichage sur la carte)
+  ems_limite.geojson           Limite de l'emprise EMS (communes), utilisée pour le masque hors emprise
 ```
 
 Bibliothèques chargées depuis unpkg : MapLibre GL 2.1.9 (carte) et Turf 6 (calculs géographiques).
-Fond de carte : tuiles OpenStreetMap.
+Fond de carte : tuiles OpenStreetMap (ou Google Satellite, au choix sur la carte).
 
 ---
 
@@ -43,6 +43,7 @@ Fond de carte : tuiles OpenStreetMap.
 |---|---|---|
 | Routes | BD TOPO (IGN), fichier `bd_route_ems_simple_emprise.geojson` | Réseau sur lequel on marche |
 | Végétation | Données issues d'images satellitaires, `vege_haute_emprise.geojson` (une seule entité qui regroupe toute la végétation) | Calcul de la part de végétation, affichage |
+| Emprise EMS | `ems_limite.geojson` (limite des communes de l'emprise) | Masque d'affichage hors emprise, cadrage initial de la carte |
 | Adresses | API de géocodage de la Géoplateforme (IGN), Base Adresse Nationale | Convertir une adresse en coordonnées |
 
 ### 2.2 Traitement des données (Google Colab, en amont du site)
@@ -60,6 +61,8 @@ Le site lit uniquement le résultat.
 
 Paramètres du Colab : `BUFFER_M = 10`, `SEUIL_VEGE = 0.20`, `CAP_STYLE = "round"`.
 
+Tous les GeoJSON (y compris `ems_limite.geojson`) doivent être exportés en WGS 84 (EPSG:4326), sinon rien ne s'affiche : le site avertit si les coordonnées ne semblent pas être en longitude / latitude.
+
 ### 2.3 Champs de `troncons_classes.geojson` utilisés par le calcul
 
 | Champ | Signification |
@@ -71,6 +74,17 @@ Paramètres du Colab : `BUFFER_M = 10`, `SEUIL_VEGE = 0.20`, `CAP_STYLE = "round
 | `classe` | `vege` ou `autre` (seuil 20 %) |
 | `classe_general` | Catégorie du tronçon (`vege`, `eau`, `vegeeau`, sinon urbain), utilisée pour le treemap |
 | `part_eau`, `surface_eau` | **Optionnels** : part et surface d'eau dans le buffer. Dès qu'un tronçon en contient, le critère « eau » est activé |
+
+### 2.4 Emprise EMS (`ems_limite.geojson`)
+
+Ce fichier contient la limite de l'emprise couverte par les données (les communes de l'EMS). Il sert à deux choses :
+
+- **Cadrage initial** : au chargement, la carte est centrée sur l'emprise (à défaut, sur les tronçons).
+- **Masque hors emprise** : à l'extérieur de l'emprise, la carte est éclaircie et une ombre en dégradé borde la limite, façon plugin « Mask » de QGIS.
+  Les communes sont d'abord fusionnées en une seule emprise (pas de limites internes), puis seuls les contours extérieurs sont conservés.
+  Le masque est recalculé à chaque déplacement de la carte. Il peut être masqué avec la case « Emprise EMS » de la fenêtre « Base de données (couches) ».
+
+Le fichier est optionnel : s'il manque, le site fonctionne sans masque (un avertissement apparaît dans la console).
 
 ---
 
@@ -145,7 +159,7 @@ Le calcul avec une distance de détour fixée par l'utilisateur est décrit en [
 
 - Handler & Zang (1980), [*A dual algorithm for the constrained shortest path problem*](https://doi.org/10.1002/net.3230100403), *Networks* : l'article de référence sur la relaxation de Lagrange appliquée à un plus court chemin soumis à une contrainte supplémentaire. Il montre aussi que le problème est au moins aussi difficile que les problèmes NP-complets.
 - Storandt (2012), [*Route Planning for Bicycles – Exact Constrained Shortest Paths made Practical via Contraction Hierarchy*](https://ad-publications.informatik.uni-freiburg.de/ICAPS_constrainedch_S_2012.pdf), ICAPS : même structure que notre problème, appliquée au vélo (trouver l'itinéraire avec le moins de dénivelé positif, dont la longueur ne dépasse pas une distance D). L'auteur montre qu'un calcul exact reste possible en pratique sur de grands réseaux malgré la difficulté théorique.
-- Carlyle, Royset & Wood, [*Lagrangian Relaxation and Enumeration for Solving Constrained Shortest-Path Problems*](https://faculty.nps.edu/mcarlyle/docs/CarlyleRoysetWoodCSP.pdf) : combine la relaxation de Lagrange avec l'énumération des chemins « presque les plus courts » pour retrouver la solution optimale. C'est une piste si l'on veut un jour garantir l'optimum.
+- Carlyle, Royset & Wood, [*Lagrangian Relaxation and Enumeration for Solving Constrained Shortest-Path Problems*](https://faculty.nps.edu/mcarlyle/docs/CarlyleRoysetWoodCSP.pdf) : combine la relaxation de Lagrange avec l'énumération des chemins « presque les plus courts » pour retrouver la solution optimale.
 
 ### 3.5 Recherche d'adresse (`geocoding.js`)
 
@@ -159,47 +173,46 @@ Le calcul avec une distance de détour fixée par l'utilisateur est décrit en [
 ### 3.6 Calculs affichés dans l'interface
 
 - **Barre « type d'environnement »** : les tronçons du trajet, mis bout à bout et proportionnels à leur longueur.
-  Vert si la classe est `vege`, blanc sinon (urbain).
+  Couleur selon la catégorie `classe_general` : vert (végétation), bleu (eau), dégradé (mix végétation / eau), blanc (urbain).
 - **Composition de l'itinéraire (treemap)** : part de la longueur des tronçons par catégorie (`classe_general` : végétation, eau, mix végétation/eau, urbain).
   Elle diffère du pourcentage affiché sur les boutons, qui est la part de **surface** (Σ surface / Σ aire) le long de l'itinéraire.
-- **Dépense énergétique** : `kcal ≈ 0,75 × poids (kg) × distance (km)`.
-  - Le coefficient vient de mesures sur la marche : environ 0,75 kcal par kg et par km chez des adultes
+- **Dépense énergétique** : `kcal ≈ coefficient × poids (kg) × distance (km)`, affichée pour la **marche** (0,75) et la **course** (1,0).
+  - Le coefficient de la marche vient de mesures : environ 0,75 kcal par kg et par km chez des adultes
     ([Predicting walking METs and energy expenditure from speed or accelerometry](https://pubmed.ncbi.nlm.nih.gov/16015141/)),
     et jusqu'à 0,96 kcal par kg et par km sur des trajets réels en ville
     ([Schantz et al., 2022, Frontiers in Public Health](https://pmc.ncbi.nlm.nih.gov/articles/PMC9635924)).
     C'est une valeur indicative : le coût réel dépend de la vitesse, du terrain et de la personne.
-  - Ce résultat est comparé à une dépense journalière de référence de 2000 kcal (valeur arbitraire, sans âge, taille ni sexe).
-  - Sans poids saisi sur la page d'accueil, 70 kg sont utilisés.
+  - Ce résultat est comparé à une dépense journalière de référence de 2000 kcal (2500 kcal pour un homme, 2000 kcal pour une femme si le sexe est renseigné).
+  - Sans poids saisi, 70 kg sont utilisés (60 kg pour une femme).
   - Les constantes sont modifiables en haut d'`app.js`.
 - **Animation** : le tracé apparaît progressivement en environ 1 seconde.
 - **Affichage de plusieurs itinéraires** : en départ → arrivée, le meilleur de chaque type est tracé en même temps ; cliquer sur un bouton met l'itinéraire en avant
   (trait épais) et met à jour le panneau de gauche. En mode boucle, le bouton ouvre un menu de 3 boucles.
 - **Export GPX** de l'itinéraire sélectionné.
+- **Masque hors emprise** : voir [2.4](#24-emprise-ems-ems_limitegeojson).
 
 ### 3.7 Détour imposé (départ → arrivée)
 
-Quand l'interrupteur « Détour imposé » est actif, le curseur (1 à 15 km) fixe la **longueur en plus** que doit faire l'itinéraire par rapport au plus court :
-longueur cible `T = plus court + détour`, à ± 2 % près (minimum ± 100 m). Ce n'est plus un plafond comme en [3.4](#34-itinéraire-végétation--plus-de-végétation-sous-contrainte-de-distance) :
-on cherche, parmi les trajets de longueur `T`, celui qui a le meilleur score de végétation (ou d'eau). Le plus rapide reste le plus court chemin.
+**Principe.** L'itinéraire « de base » ([3.4](#34-itinéraire-végétation--plus-de-végétation-sous-contrainte-de-distance)) s'écarte du plus court seulement si cela rapporte assez, et dans la limite d'un plafond.
+Avec le **détour imposé**, c'est l'utilisateur qui décide de combien il accepte de s'écarter : quand l'interrupteur « Détour imposé » est actif, le curseur (1 à 15 km) fixe la **longueur en plus** que doit faire l'itinéraire par rapport au plus court :
+longueur cible `T = plus court + détour`, à ± 2 % près (minimum ± 100 m). Ce n'est plus un plafond : on cherche, parmi les trajets de longueur `T`,
+celui qui a le **meilleur score** de végétation (ou d'eau). Le plus rapide reste le plus court chemin.
 
-La méthode est celle des boucles ([3.8](#38-boucles-de-longueur-fixée)), appliquée à des marches qui vont de A à B (`computeDetour` dans `loops.js`) :
+**Source d'inspiration.** Le choix d'un itinéraire à pied qui s'écarte du plus court pour gagner en qualité d'environnement s'appuie sur
+[Green Paths](https://www.helsinki.fi/en/researchgroups/digital-geography-lab/green-paths) (Digital Geography Lab, Université d'Helsinki) :
+outil d'itinéraires à pied et à vélo à Helsinki, qui calcule un chemin de moindre coût par Dijkstra où le coût combine la distance et des coûts d'exposition
+(pollution de l'air, bruit, verdure visible dans la rue). Il renvoie le plus court chemin et des itinéraires optimisés selon l'exposition.
+C'est la même famille que notre itinéraire « automatique » (3.4), où `μ` pondère le manque de végétation.
+Le détour **imposé** s'en distingue : la longueur finale est fixée à l'avance, ce qu'un simple Dijkstra à coût positif ne permet pas, d'où le recours aux marches modifiées par recherche locale (comme pour les boucles).
+Voir aussi Wolf, Vierø & Szell, [*CoolWalks for active mobility in urban street networks*](https://arxiv.org/pdf/2405.01225), arXiv 2405.01225 (même idée appliquée à l'ombre).
+
+**Méthode.** Elle est celle des boucles ([3.8](#38-boucles-de-longueur-fixée)), appliquée à des marches qui vont de A à B (`computeDetour` dans `loops.js`) :
 
 1. **Solutions initiales** : le plus court chemin ; des chemins « A → v → B », où `v` est un sommet dont la longueur totale est proche de `T`
    et dont le parcours est vert (plus courts chemins au coût `longueur × (1 + μ × (1 − part))`, pour `μ` = 0, 3, 12 et 48, 6 sommets par `μ`, espacés d'au moins 250 m) ;
    des boucles de longueur ≈ détour insérées en trois points du plus court chemin (à 15 %, 50 % et 85 %), qui garantissent d'atteindre la longueur même sans sommet assez éloigné.
 2. **Recherche locale de Pareto** (comme en 3.8) avec `f1 = |longueur − T|` et `f2` = part de longueur parcourue plusieurs fois.
 3. **Choix final** : parmi les marches de longueur `T ± tolérance` et `f2 ≤ 15 %`, celle au meilleur score. Si le réseau ne permet pas d'atteindre `T`, l'interface indique le détour réellement obtenu.
-
-**Dans la littérature.** Le choix d'un itinéraire à pied qui s'écarte du plus court pour réduire une exposition (ou gagner en confort) est traité par :
-
-- [Green Paths](https://www.helsinki.fi/en/researchgroups/digital-geography-lab/green-paths) (Digital Geography Lab, Université d'Helsinki) : outil d'itinéraires à pied et à vélo à Helsinki, qui calcule un chemin de moindre coût par Dijkstra où le coût combine la distance et des coûts d'exposition (pollution de l'air, bruit, verdure visible dans la rue) ; il renvoie le plus court chemin et des itinéraires optimisés selon l'exposition.
-- Wolf, Vierø & Szell, [*CoolWalks for active mobility in urban street networks*](https://arxiv.org/pdf/2405.01225), arXiv 2405.01225 : routage par Dijkstra sur le réseau de rues, avec un paramètre d'aversion au soleil `α` qui allonge la « longueur ressentie » des segments ensoleillés, pour trouver des trajets plus ombragés.
-
-Ces deux travaux utilisent un coût pondéré : c'est la même famille que notre itinéraire « automatique » ([3.4](#34-itinéraire-végétation--plus-de-végétation-sous-contrainte-de-distance)), où `μ` joue le rôle de `α`.
-Le détour **imposé** ci-dessus s'en distingue : la longueur finale est fixée à l'avance, ce qu'un simple Dijkstra à coût positif ne permet pas, d'où le recours aux marches modifiées par recherche locale (comme pour les boucles).
-
-Limites : les gros détours sont moins verts (une partie du supplément vient de boucles dont la forme n'est pas choisie pour la végétation),
-et le critère `f2` limite les repassages sur un même tronçon sans empêcher un tour complet autour d'une zone verte.
 
 ### 3.8 Boucles de longueur fixée
 
@@ -230,59 +243,45 @@ Une solution en domine une autre si elle n'est pas pire sur les deux objectifs e
 
 **Pourquoi les boucles sont rondes.** Les solutions initiales sont des polygones (carrés) et l'objectif `f1` pousse vers la longueur demandée : les boucles gardent donc une forme arrondie.
 Le critère de végétation n'intervient qu'au choix final, parmi les marches déjà proches de la bonne longueur : un itinéraire ne suit donc pas bêtement les zones vertes.
+
 ---
 
 ## 4. Limites
 
+### 4.1 Itinéraire de base (départ → arrivée, détour automatique)
+
+Il suit le plus possible l'itinéraire le plus court et maximise le critère choisi (végétation, eau…) **dans la limite du détour autorisé** (3.4).
+Il peut donc ne faire aucun détour : si le gain de végétation est trop faible pour justifier la distance en plus, ou si le détour nécessaire dépasse la tolérance,
+il est identique au plus rapide (l'interface l'indique).
+De plus, c'est une heuristique (relaxation de Lagrange) : un chemin intermédiaire peut être manqué, surtout quand la marge de détour est faible.
+
+### 4.2 Itinéraire avec détour imposé
+
+Il maximise le critère choisi **à longueur fixée** (le plus court + le détour demandé). Il peut donc donner un meilleur résultat que l'itinéraire de base
+quand l'utilisateur veut vraiment maximiser le critère (végétation, eau) plutôt que minimiser la distance.
+En contrepartie : les gros détours sont moins verts (une partie du supplément vient de boucles dont la forme n'est pas choisie pour la végétation),
+le critère `f2` limite les repassages sur un même tronçon sans empêcher un tour complet autour d'une zone verte, et si le réseau ne permet pas d'atteindre la longueur demandée,
+le détour obtenu peut s'en écarter (l'interface l'indique).
+
+### 4.3 Boucles
+
+Certaines boucles peuvent se ressembler : le premier algorithme fabrique des boucles de départ (polygones arrondis), puis la recherche locale
+essaie de maximiser localement le critère à partir de chacune d'elles. Des solutions de départ voisines aboutissent souvent à des boucles proches,
+même si l'on garde au plus 80 % de tronçons en commun quand c'est possible.
+Leur forme reste arrondie (voir 3.8) et le critère de recouvrement ne supprime pas tous les repassages.
+Comme la végétation n'intervient qu'au choix final, la boucle n'est pas la meilleure possible du réseau : c'est un optimum **local** autour des solutions de départ.
+
+### 4.4 Limites générales
+
 - **Pas d'itinéraire eau tant que la couche n'existe pas** : le bouton est désactivé tant qu'aucun tronçon ne contient `part_eau` / `surface_eau`.
 - **Points accrochés aux carrefours** : un point n'est pas posé au milieu d'un tronçon, mais sur le carrefour le plus proche.
-- **Méthode approchée** : l'itinéraire végétation est une heuristique (voir 3.4), pas une solution exacte ; boucles et détour imposé (3.7, 3.8) sont aussi heuristiques.
-- **Détours serrés** : avec la relaxation de Lagrange, un chemin intermédiaire peut être manqué quand la marge de détour est faible.
-- **Boucles** : leur forme reste arrondie (voir 3.8) et le critère de recouvrement ne supprime pas tous les repassages.
-- **Zone couverte** : le réseau et la végétation ne couvrent que l'emprise chargée ; hors de cette zone, aucun trajet n'est possible.
+- **Méthodes approchées** : l'itinéraire végétation, le détour imposé et les boucles sont des heuristiques, pas des solutions exactes.
+- **Zone couverte** : le réseau et la végétation ne couvrent que l'emprise chargée (visible grâce au masque hors emprise) ; hors de cette zone, aucun trajet n'est possible.
 - **Dépense énergétique** : estimation simple, sans tenir compte du dénivelé, de la vitesse ni de la personne.
 
-## 5. Suite
-
-- **Eau** : ajouter la couche d'eau au Colab (`part_eau`, `surface_eau`, `classe_general`) pour activer le bouton « eau » et « végétation & eau ».
-- **Éviter les détours « pour rien »** : n'accepter un détour que si le gain de végétation par mètre ajouté dépasse un seuil (règle du coude), ajouter un test de local-optimalité
-  et un itinéraire « via un sommet vert » (méthodes d'itinéraires alternatifs, Abraham et al.).
-- **Boucles** : orienter la construction des solutions initiales vers les zones vertes, au lieu de seulement des polygones.
-
 ---
 
-## 6. Crédits des données
+## 5. Crédits des données
 
-Routes : BD TOPO © IGN. Adresses : Base Adresse Nationale / Géoplateforme IGN. Fond de carte : © contributeurs OpenStreetMap.
+Routes : BD TOPO © IGN. Adresses : Base Adresse Nationale / Géoplateforme IGN. Fond de carte : © contributeurs OpenStreetMap (et Google pour le fond satellite).
 Bibliothèques : MapLibre GL JS, Turf.js.
-
----
-
-## Auteur
-
-**Baptiste Fantou** - Master 2 OTG, Université de Strasbourg (2027)
-
-**Sven MEYER** - Master 2 OTG, Université de Strasbourg (2027)
-
-**Guillaume CICHON** - Master 2 OTG, Université de Strasbourg (2027)
-
----
-
-## Licence
-
-Ce projet est un travail universitaire. Pour toute question ou
-réutilisation, merci de contacter les auteurs.
-
----
-
-## Contact
-
-- GitHub : [Bapti100](https://github.com/Bapti100), [meyer-svn](https://github.com/meyer-svn), [guillaumec17](https://github.com/guillaumec17)
-
----
-
-**© 2027 - Baptiste Fantou**
-
-**© 2027 - Sven MEYER**
-
-**© 2027 - Guillaume CICHON**
