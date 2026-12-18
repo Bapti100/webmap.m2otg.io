@@ -11,8 +11,9 @@
     --bg: #F7F7F4;
     --bg-soft: #F7F7F4;
 
-    --blue: #8B9E8A;
-    --blue-dark: #637562;
+    /* Couleur des boutons : vert foncé du titre « Information santé » (--forest dans story.css) */
+    --blue: #284106;
+    --blue-dark: #4D7C0F;
 
     /* Itinéraires : fond clair par défaut, version foncée au survol / à la sélection */
     --veg-light: #E6F2D0;     --veg-dark: #378042;     --veg-text: #16701E;
@@ -213,8 +214,10 @@ button { font-family: inherit; }
     cursor: pointer;
     transition: background 0.15s, color 0.15s;
 }
-.seg-btn:hover { background: #E9EFE8; }
+.seg-btn:hover { background: #F0EECF; }
 .seg-btn.active { background: var(--blue); color: #fff; }
+.seg-btn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
+.seg-ico { font-weight: 800; font-size: 0.92em; letter-spacing: -0.02em; line-height: 1; }
 
 /* ─── Encart (varie selon le type d'itinéraire) ─── */
 .encart {
@@ -357,7 +360,7 @@ button { font-family: inherit; }
 }
 .suggestions li small { display: block; color: var(--muted); font-size: 0.68rem; }
 .suggestions li[role="option"]:hover,
-.suggestions li.active { background: #E9EFE8; }
+.suggestions li.active { background: #F0EECF; }
 .suggestions li.status { color: var(--muted); cursor: default; font-style: italic; }
 
 .pick-btn {
@@ -393,7 +396,7 @@ button { font-family: inherit; }
     background: #fff;
     overflow: hidden;
 }
-.env-bar .seg-vert  { background: #4D7C0F; }
+.env-bar .seg-vert  { background: #A3D167; }
 .env-bar .seg-blanc { background: #E0E0D4; }
 .env-bar .seg-bleu  { background: #8CCADB; }
 .env-bar .seg-mix   { background: #347D6C; }
@@ -420,7 +423,7 @@ button { font-family: inherit; }
     border-radius: 2px;
     border: 1px solid #9aa0a8;
 }
-.env-legend .seg-vert   { background: #4D7C0F; }
+.env-legend .seg-vert   { background: #A3D167; }
 .env-legend .seg-eau    { background: #8CCADB; }
 .env-legend .seg-mix    { background: #347D6C; }
 .env-legend .seg-urbain { background: #E0E0D4; }
@@ -484,7 +487,7 @@ button { font-family: inherit; }
 .health-table thead th {
     font-weight: 700;
     color: var(--ink);
-    background: rgba(139, 158, 138, 0.16);
+    background: rgba(171, 165, 73, 0.2);
 }
 .health-table tbody th {
     text-align: left;
@@ -669,7 +672,7 @@ button { font-family: inherit; }
     white-space: nowrap;
     transition: background 0.15s, color 0.15s, transform 0.15s;
 }
-.map-ctrl-btn:hover { transform: translateY(-1px); background: #E9EFE8; }
+.map-ctrl-btn:hover { transform: translateY(-1px); background: #F0EECF; }
 .map-ctrl-btn[aria-pressed="true"] { background: var(--blue); color: #fff; }
 .map-ctrl-btn[aria-pressed="true"]:hover { background: var(--blue-dark); border-color: var(--blue-dark); }
 
