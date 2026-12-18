@@ -285,3 +285,34 @@ Comme la végétation n'intervient qu'au choix final, la boucle n'est pas la mei
 
 Routes : BD TOPO © IGN. Adresses : Base Adresse Nationale / Géoplateforme IGN. Fond de carte : © contributeurs OpenStreetMap (et Google pour le fond satellite).
 Bibliothèques : MapLibre GL JS, Turf.js.
+
+---
+
+## Auteur
+
+**Baptiste Fantou** - Master 2 OTG, Université de Strasbourg (2027)
+
+**Sven MEYER** - Master 2 OTG, Université de Strasbourg (2027)
+
+**Guillaume CICHON** - Master 2 OTG, Université de Strasbourg (2027)
+
+---
+
+## Licence
+
+Ce projet est un travail universitaire. Pour toute question ou
+réutilisation, merci de contacter les auteurs.
+
+---
+
+## Contact
+
+- GitHub : [Bapti100](https://github.com/Bapti100), [meyer-svn](https://github.com/meyer-svn), [guillaumec17](https://github.com/guillaumec17)
+
+---
+
+**© 2027 - Baptiste Fantou**
+
+**© 2027 - Sven MEYER**
+
+**© 2027 - Guillaume CICHON**
