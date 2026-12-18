@@ -1,0 +1,4093 @@
+
+================================================================================
+FICHIER : app.js
+================================================================================
+
+// ─── CONFIGURATION ─────────────────────────────────────────────────────────────
+
+const DATA_DIR = "./donee_emprise/";
+const FILES = {
+    // Export du Colab (sortie/troncons_classes.geojson) à copier dans donee_emprise
+    troncons: DATA_DIR + "troncons_classes.geojson",
+    ems:      DATA_DIR + "ems_limite.geojson"
+};
+
+// Vue par défaut (Strasbourg) : remplacée par l'emprise des données une fois chargées
+const DEFAULT_CENTER = [7.7716, 48.5886];
+const DEFAULT_ZOOM   = 13;
+
+// Distance max entre un clic et le réseau routier pour accepter le point (m)
+const SNAP_MAX_M = 500;
+
+// Tronçons non utilisables à pied. Les valeurs exactes dépendent de votre extraction BD TOPO :
+// à ajuster après un coup d'œil aux valeurs réelles des champs « nature » et « acces_pieton ».
+const GRAPH_OPTIONS = {
+    excludedNatures:     ["Autoroute", "Quasi-autoroute"],
+    excludedAccesPieton: ["Interdit"]
+};
+
+const MARKER_COLORS = { depart: "#4D7C0F", arrivee: "#ABA549" };
+
+// Couleur du tracé selon le type d'itinéraire choisi (même teinte que les boutons)
+const ROUTE_COLORS = { vegetation: "#378042", eau: "#11BCF2", bruit: "#8E44AD", vegeeau: "#5E052A", rapide: "#3a3d47" };   // A → B
+
+// Couleurs des itinéraires : 1er / 2e / 3e « végétation », « eau », « calme (bruit) », « végé & eau »
+const VEG_COLORS     = ["#378042", "#16701E", "#055E0C"];
+const EAU_COLORS     = ["#11BCF2", "#78E1FF", "#007296"];
+const BRUIT_COLORS   = ["#8E44AD", "#B370CF", "#5B2C6F"];
+const VEGEEAU_COLORS = ["#5E052A", "#944060", "#BF7894"];
+
+// loops.js est chargé ici : pas besoin de modifier index.html
+if (typeof Loops === "undefined") {
+    const sc = document.createElement("script");
+    sc.src = "loops.js";
+    document.head.appendChild(sc);
+}
+// Mode boucle : 4 boutons (végétation, eau, calme, végé & eau) avec menu de 3 boucles ; A → B : 5 boutons.
+// Style ajouté ici pour ne pas toucher au CSS.
+{
+    const st = document.createElement("style");
+    st.textContent = `
+        .itineraires-bar { position: relative; }
+        .itineraires-bar #btn-itin-rapide { order: 99; }
+        .ems-mask {
+            position: absolute; inset: 0; pointer-events: none;
+            --mask-veil: rgba(255, 255, 255, 0.55);   /* éclaircissement de l'extérieur */
+            --mask-shadow: rgba(62, 92, 70, 0.75);    /* couleur de l'ombre à la limite */
+            --mask-shadow-width: 36px;                /* largeur de l'ombre */
+            --mask-shadow-blur: 11px;                 /* douceur du dégradé */
+            background: var(--mask-veil);
+        }
+        .ems-mask[hidden] { display: none; }
+        .ems-mask svg {
+            width: 100%; height: 100%; display: block; overflow: visible;
+            filter: blur(var(--mask-shadow-blur));
+        }
+        .ems-mask path {
+            fill: none; stroke: var(--mask-shadow);
+            stroke-width: var(--mask-shadow-width); stroke-linejoin: round;
+        }
+        html.dark .ems-mask { --mask-veil: rgba(20, 22, 28, 0.55); --mask-shadow: rgba(0, 0, 0, 0.8); }
+        .itineraires-bar[data-mode="loop"] #btn-itin-rapide { display: none; }
+        .itin-menu {
+            position: absolute; bottom: calc(100% + 6px); z-index: 20;
+            display: flex; flex-direction: column; gap: 4px; padding: 6px;
+            background: #fff; border: 1px solid #E0E0D4; border-radius: 18px;
+            box-shadow: 0 10px 28px rgba(35, 38, 47, 0.22);
+        }
+        .itin-menu[hidden] { display: none; }
+        .itin-menu button {
+            display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 12px;
+            font: inherit; font-size: 0.8rem; text-align: left; color: #23262F;
+            background: transparent; border: 2px solid transparent; border-radius: 999px; cursor: pointer;
+        }
+        .itin-menu button:hover { background: #F0EECF; }
+        .itin-menu button.active { border-color: var(--sw, #8B9E8A); background: #F7F7F4; font-weight: 700; }
+        .itin-menu .dot { flex: 0 0 14px; height: 14px; border-radius: 50%; background: var(--sw, #8B9E8A); }
+        .itin-menu small { display: block; font-size: 0.68rem; font-weight: 400; color: #7a7d86; }`;
+    document.head.appendChild(st);
+}
+
+const ANIMATION_MS = 1000;           // durée d'apparition du tracé
+
+// Estimation de la dépense énergétique (marche) : valeurs indicatives
+const ACTIVITY_RATES = { marche: 0.75, course: 1.0 };
+const DAILY_KCAL_REF = { default: 2000, homme: 2500, femme: 2000 };
+const DEFAULT_WEIGHT = { default: 70, homme: 70, femme: 60 };
+const RECENT_ADDR_KEY = "itineraire_recent_addresses";
+const THEME_KEY       = "itineraire_dark_mode";
+
+let map;
+let graph  = null;                   // graphe de routage (routing.js)
+let result = null;                   // { fastest, vegetation, ... } pour le trajet courant
+
+const state = {
+    mode:     "ab",                  // "ab" (départ → arrivée) | "loop" (boucle, Loops.computeLoops)
+    selected: null,                  // "vegetation" | "eau" | "rapide" | "vegeeau" | null
+    variant:  0                      // boucle choisie dans le menu (index dans result.groups[selected])
+};
+
+const pick = {
+    mode:    null,                   // "depart" | "arrivee" | null
+    nodes:   { depart: null, arrivee: null },
+    markers: { depart: null, arrivee: null }
+};
+
+const $ = id => document.getElementById(id);
+
+// ─── INITIALISATION ────────────────────────────────────────────────────────────
+
+document.addEventListener("DOMContentLoaded", () => {
+    if (!$("map")) return;
+
+    map = new maplibregl.Map({
+        container: "map",
+        style: {
+            version: 8,
+            sources: {
+                osm: {
+                    type: "raster",
+                    tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
+                    tileSize: 256,
+                    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+                },
+                satellite: {
+                    type: "raster",
+                    tiles: ["https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}"],
+                    tileSize: 256,
+                    maxzoom: 20,
+                    attribution: '&copy; Google'
+                }
+            },
+            layers: [
+                { id: "osm", type: "raster", source: "osm", layout: { visibility: "visible" }, paint: { "raster-saturation": -0.2, "raster-contrast": -0.1 } },
+                { id: "satellite", type: "raster", source: "satellite", layout: { visibility: "none" } }
+            ]
+        },
+        center: DEFAULT_CENTER,
+        zoom: DEFAULT_ZOOM,
+        dragRotate: false                 // le nord reste en haut (flèche du nord fixe)
+    });
+    map.touchZoomRotate.disableRotation();
+
+    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-left");
+    map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-left");
+
+    map.on("load", loadData);
+
+    setupPages();
+    setupDataDialog();
+    setupMapControls();
+    setupThemeToggle();
+    setupModeSwitch();
+    setupPickButtons();
+    setupAddressSearch();
+    setupItineraryButtons();
+    setupExportButton();
+    setupLoopSlider();
+    setupDetourControls();
+    setupHealthInputs();
+    updateLegend();
+});
+
+// ─── PAGES (slide accueil ↔ calculateur) ───────────────────────────────────────
+
+function setupPages() {
+    $("btn-go-calc").addEventListener("click", () => showPage(true));
+    $("btn-home").addEventListener("click",    () => showPage(false));
+}
+
+function showPage(calc) {
+    $("pages").classList.toggle("show-calc", calc);
+    $("page-home").inert = calc;          // la page hors écran n'est ni cliquable ni atteignable au clavier
+    $("page-calc").inert = !calc;
+    if (calc) setTimeout(() => map.resize(), 850);   // après la fin du slide
+}
+
+// ─── BASE DE DONNÉES (COUCHES) ─────────────────────────────────────────────────
+
+function setupDataDialog() {
+    $("btn-data").addEventListener("click", () => $("dialog-data").showModal());
+
+    document.querySelectorAll("#dialog-data input[data-layers]").forEach(box => {
+        box.addEventListener("change", () => applyLayerToggle(box));
+    });
+}
+
+function applyLayerToggle(box) {
+    const visibility = box.checked ? "visible" : "none";
+    box.dataset.layers.split(",").forEach(id => {
+        // « ems-outline » (case de index.html) pilote le masque hors EMS
+        if (id === "ems-outline") { if (emsMask) emsMask.hidden = !box.checked; return; }
+        if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", visibility);
+    });
+    // Le liseré blanc est partagé par « Routes » et « Chemins » : visible si l'un des deux l'est
+    const routesOn  = document.querySelector('[data-layers="routes-roads"]').checked;
+    const cheminsOn = document.querySelector('[data-layers="routes-chemins"]').checked;
+    const anyRoutes = routesOn || cheminsOn;
+    if (map.getLayer("routes-casing")) {
+        map.setLayoutProperty("routes-casing", "visibility", anyRoutes ? "visible" : "none");
+    }
+    syncTronconsButton(anyRoutes);
+}
+
+// ─── CONTRÔLES SUR LA CARTE (fond de carte + couche tronçons) ──────────────────
+
+function syncTronconsButton(visible) {
+    const btn = $("btn-toggle-troncons");
+    if (!btn) return;
+    btn.setAttribute("aria-pressed", String(visible));
+    btn.title = visible ? "Masquer la couche des tronçons" : "Afficher la couche des tronçons";
+}
+
+let basemapMode = "osm";
+
+function setBasemap(mode) {
+    basemapMode = mode;
+    if (map) {
+        if (map.getLayer("osm"))       map.setLayoutProperty("osm",       "visibility", mode === "osm" ? "visible" : "none");
+        if (map.getLayer("satellite")) map.setLayoutProperty("satellite", "visibility", mode === "satellite" ? "visible" : "none");
+    }
+    const btn = $("btn-toggle-basemap");
+    if (!btn) return;
+    const labels = { osm: "Fond : OSM", satellite: "Fond : Satellite" };
+    const nextTips = { osm: "Passer au fond Google Satellite", satellite: "Passer au fond OpenStreetMap" };
+    btn.setAttribute("aria-pressed", String(mode !== "osm"));
+    btn.textContent = labels[mode];
+    btn.title = nextTips[mode];
+}
+
+function setupMapControls() {
+    const btnTroncons = $("btn-toggle-troncons");
+    if (btnTroncons) {
+        btnTroncons.addEventListener("click", () => {
+            const next = btnTroncons.getAttribute("aria-pressed") !== "true";
+            document.querySelectorAll('[data-layers="routes-roads"], [data-layers="routes-chemins"]').forEach(box => {
+                box.checked = next;
+                applyLayerToggle(box);
+            });
+        });
+    }
+
+    const btnBasemap = $("btn-toggle-basemap");
+    if (btnBasemap) {
+        const order = ["osm", "satellite"];
+        btnBasemap.addEventListener("click", () => {
+            const next = order[(order.indexOf(basemapMode) + 1) % order.length];
+            setBasemap(next);
+        });
+    }
+}
+
+function applyTheme(dark) {
+    document.documentElement.classList.toggle("dark", dark);
+    try { localStorage.setItem(THEME_KEY, dark ? "1" : "0"); } catch {}
+    document.querySelectorAll(".btn-theme-sync").forEach(btn => {
+        btn.setAttribute("aria-pressed", String(dark));
+        if (btn.id === "btn-theme-hero") btn.textContent = dark ? "Mode clair" : "Mode sombre";
+        else btn.title = dark ? "Passer en mode clair" : "Activer le mode sombre";
+    });
+}
+
+function setupThemeToggle() {
+    let initial = false;
+    try { initial = localStorage.getItem(THEME_KEY) === "1"; } catch {}
+    applyTheme(initial);
+    document.querySelectorAll(".btn-theme-sync").forEach(btn => {
+        btn.addEventListener("click", () => applyTheme(!document.documentElement.classList.contains("dark")));
+    });
+}
+
+// ─── CHARGEMENT DES DONNÉES ────────────────────────────────────────────────────
+
+async function fetchGeoJSON(url) {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`${url} : HTTP ${response.status}`);
+    return response.json();
+}
+
+async function loadData() {
+    try {
+        const [troncons, ems] = await Promise.all([
+            fetchGeoJSON(FILES.troncons),
+            fetchGeoJSON(FILES.ems).catch(err => { console.warn("Emprise EMS non chargée :", err); return null; })
+        ]);
+
+        warnIfNotWGS84(troncons, "tronçons");
+        if (ems) warnIfNotWGS84(ems, "emprise EMS");
+
+        graph = Routing.buildGraph(troncons, GRAPH_OPTIONS);
+        const stats = `Réseau chargé : ${graph.edges.length} tronçons, ${graph.nodes.length} nœuds ` +
+                      `(${graph.skipped} ignorés, ${graph.nComponents} réseau(x) connexe(s)).`;
+        console.info(stats);
+        $("data-stats").textContent = stats;
+
+        if (ems) addEmsMask(ems);
+        map.addSource("routes", { type: "geojson", data: troncons });
+
+        addRoutesLayers();
+        addItineraryLayers();
+        setupMapClicks();
+
+        // Applique l'état des cases cochées avant le chargement
+        document.querySelectorAll("#dialog-data input[data-layers]").forEach(applyLayerToggle);
+
+        fitToData(ems || troncons, troncons);
+    } catch (error) {
+        console.error("Erreur de chargement des données :", error);
+        showMapMessage(
+            "Impossible de charger les données. " +
+            "Vérifie que « troncons_classes.geojson » est dans « donee_emprise » " +
+            "et que la page est ouverte via un serveur local (ex. : python -m http.server) " +
+            "et non en double-cliquant sur index.html."
+        );
+    }
+}
+
+// ─── COUCHES ───────────────────────────────────────────────────────────────────
+
+// Masque hors EMS, façon plugin « Mask » de QGIS : extérieur éclairci + ombre en dégradé le long de la limite.
+// Le clip-path (percé à l'emplacement des communes) ne laisse voir que la moitié extérieure de l'ombre.
+// Recalculé à chaque déplacement de la carte.
+let emsMask = null;
+
+function emsOuterRings(geojson) {
+    const polys = [], lines = [];
+    turf.flattenEach(geojson, f => {
+        const t = f.geometry && f.geometry.type;
+        if (t === "Polygon") polys.push(turf.polygon(f.geometry.coordinates));
+        else if (t === "LineString") lines.push(turf.lineString(f.geometry.coordinates));
+    });
+    if (!polys.length && lines.length) {
+        try { polys.push(...turf.polygonize(turf.featureCollection(lines)).features); }
+        catch (err) { console.warn("Limites EMS non polygonisables :", err); }
+    }
+    if (!polys.length) return [];
+
+    // Fusion des communes en une seule emprise (pas de limites internes)
+    let parts = polys;
+    try {
+        const merged = polys.reduce((acc, p) => turf.union(acc, p));
+        parts = turf.flatten(merged).features;
+    } catch (err) {
+        console.warn("Fusion des communes impossible, masque par commune :", err);
+    }
+    // Anneaux extérieurs seulement : les micro-trous entre communes sont ignorés
+    return parts.map(p => p.geometry.coordinates[0]);
+}
+
+function addEmsMask(ems) {
+    const rings = emsOuterRings(ems);
+    if (!rings.length) { console.warn("Aucun polygone dans l'emprise EMS : masque non créé."); return; }
+
+    emsMask = document.createElement("div");
+    emsMask.className = "ems-mask";
+    emsMask.setAttribute("aria-hidden", "true");
+    emsMask.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg"><path/></svg>';
+    const outline = emsMask.querySelector("path");
+    map.getCanvas().after(emsMask);          // au-dessus de la carte, sous les marqueurs
+
+    const update = () => {
+        const { clientWidth: w, clientHeight: h } = map.getContainer();
+        let d = "";
+        for (const ring of rings) {
+            d += ring.map((c, i) => {
+                const p = map.project([c[0], c[1]]);
+                return `${i ? "L" : "M"}${p.x.toFixed(1)} ${p.y.toFixed(1)}`;
+            }).join("") + "Z";
+        }
+        outline.setAttribute("d", d);
+        emsMask.style.clipPath = `path(evenodd, "M-10 -10H${w + 10}V${h + 10}H-10Z${d}")`;
+    };
+    map.on("move", update);
+    map.on("resize", update);
+    update();
+}
+
+function addRoutesLayers() {
+    const isChemin = ["==", ["get", "nature"], "Chemin"];
+
+    map.addLayer({
+        id: "routes-casing", type: "line", source: "routes",
+        layout: { "line-cap": "round", "line-join": "round", visibility: "none" },
+        paint: {
+            "line-color": "#F7F7F4",
+            "line-width": ["interpolate", ["linear"], ["zoom"], 10, 1.5, 14, 4, 18, 9],
+            "line-opacity": 0.8
+        }
+    });
+    map.addLayer({
+        id: "routes-roads", type: "line", source: "routes",
+        filter: ["!", isChemin],
+        layout: { "line-cap": "round", "line-join": "round", visibility: "none" },
+        paint: {
+            "line-color": "#23262F",
+            "line-width": ["interpolate", ["linear"], ["zoom"], 10, 0.6, 14, 2, 18, 5]
+        }
+    });
+    map.addLayer({
+        id: "routes-chemins", type: "line", source: "routes",
+        filter: isChemin,
+        layout: { "line-cap": "butt", "line-join": "round", visibility: "none" },
+        paint: {
+            "line-color": "#8A8438",
+            "line-width": ["interpolate", ["linear"], ["zoom"], 10, 0.6, 14, 1.8, 18, 4],
+            "line-dasharray": [2, 1.5]
+        }
+    });
+}
+
+// Tous les itinéraires sont affichés ; propriétés : « color » et « active » (celui choisi, mis en avant)
+function addItineraryLayers() {
+    map.addSource("itineraire", { type: "geojson", data: emptyCollection() });
+    const round = { "line-cap": "round", "line-join": "round" };
+    const off = ["==", ["get", "active"], false];
+    const on  = ["==", ["get", "active"], true];
+
+    map.addLayer({
+        id: "itineraire-casing-off", type: "line", source: "itineraire", layout: round, filter: off,
+        paint: {
+            "line-color": "#F7F7F4", "line-opacity": 0.6,
+            "line-width": ["interpolate", ["linear"], ["zoom"], 10, 3, 14, 7, 18, 12]
+        }
+    });
+    map.addLayer({
+        id: "itineraire-line-off", type: "line", source: "itineraire", layout: round, filter: off,
+        paint: {
+            "line-color": ["get", "color"], "line-opacity": 0.55,
+            "line-width": ["interpolate", ["linear"], ["zoom"], 10, 2, 14, 4, 18, 8]
+        }
+    });
+    map.addLayer({
+        id: "itineraire-casing", type: "line", source: "itineraire", layout: round, filter: on,
+        paint: {
+            "line-color": "#F7F7F4",
+            "line-width": ["interpolate", ["linear"], ["zoom"], 10, 5, 14, 11, 18, 19]
+        }
+    });
+    map.addLayer({
+        id: "itineraire-line", type: "line", source: "itineraire", layout: round, filter: on,
+        paint: {
+            "line-color": ["get", "color"],
+            "line-width": ["interpolate", ["linear"], ["zoom"], 10, 3, 14, 7, 18, 13]
+        }
+    });
+}
+
+// ─── CLICS SUR LA CARTE : pointage ou popup ────────────────────────────────────
+
+function setupMapClicks() {
+    const itinLayers = ["itineraire-line", "itineraire-casing", "itineraire-line-off", "itineraire-casing-off"];
+    const clickable  = ["routes-roads", "routes-chemins"];
+
+    map.on("click", e => {
+        if (pick.mode) { handlePick(e.lngLat); return; }
+
+        const box = [[e.point.x - 5, e.point.y - 5], [e.point.x + 5, e.point.y + 5]];
+        const itinHits = map.queryRenderedFeatures(box, { layers: itinLayers });
+        if (itinHits.length && result) {
+            const hit = itinHits.find(f => f.properties.group !== state.selected || Number(f.properties.idx) !== state.variant) || itinHits[0];
+            const g = hit.properties.group;
+            const i = Number(hit.properties.idx) || 0;
+            if (g && groupAlts(g).length) {
+                if (state.selected !== g || state.variant !== i) activateGroup(g, i, false);
+                return;
+            }
+        }
+
+        const features = map.queryRenderedFeatures(box, { layers: clickable });
+        if (!features.length) return;
+
+        new maplibregl.Popup({ maxWidth: "260px" })
+            .setLngLat(e.lngLat)
+            .setHTML(buildRoutePopup(features[0].properties))
+            .addTo(map);
+    });
+
+    map.on("mousemove", e => {
+        if (pick.mode) return;
+        const box = [[e.point.x - 5, e.point.y - 5], [e.point.x + 5, e.point.y + 5]];
+        const over = map.queryRenderedFeatures(box, { layers: [...itinLayers, ...clickable] }).length > 0;
+        map.getCanvas().style.cursor = over ? "pointer" : "";
+    });
+}
+
+function buildRoutePopup(p) {
+    const nom = [p.nom_collaboratif_gauche, p.nom_collaboratif_droite]
+        .filter(Boolean)
+        .filter((n, i, arr) => arr.indexOf(n) === i)
+        .join(" / ");
+
+    const rows = [
+        ["Type",           p.nature],
+        ["Nom",            nom],
+        ["Longueur",       Number.isFinite(p.longueur_m) ? `${Math.round(p.longueur_m)} m` : ""],
+        ["Végétation",     Number.isFinite(p.part_vege)  ? `${Math.round(p.part_vege * 100)} %` : ""],
+        ["Sens",           p.sens_de_circulation],
+        ["Accès piéton",   p.acces_pieton],
+        ["Restriction",    p.nature_de_la_restriction]
+    ].filter(([, v]) => v !== undefined && v !== null && v !== "");
+
+    const title = nom || p.nature || "Tronçon";
+    return `<div class="popup">
+        <strong>${escapeHtml(title)}</strong>
+        <table>${rows.map(([k, v]) =>
+            `<tr><td>${k}</td><td>${escapeHtml(String(v))}</td></tr>`).join("")}</table>
+    </div>`;
+}
+
+// ─── TYPE D'ITINÉRAIRE : boucle / départ → arrivée ─────────────────────────────
+
+function setupModeSwitch() {
+    document.querySelectorAll("#page-calc .seg-btn").forEach(btn => {
+        btn.addEventListener("click", () => setMode(btn.dataset.mode));
+    });
+}
+
+function setMode(mode) {
+    state.mode = mode;
+    document.querySelectorAll("#page-calc .seg-btn").forEach(b => {
+        const active = b.dataset.mode === mode;
+        b.classList.toggle("active", active);
+        b.setAttribute("aria-pressed", String(active));
+    });
+    $("encart").dataset.mode = mode;
+    $("btn-itin-vegetation").closest(".itineraires-bar").dataset.mode = mode;
+
+    if (pick.markers.arrivee) pick.markers.arrivee.getElement().style.display = mode === "ab" ? "" : "none";
+    if (pick.mode === "arrivee" && mode === "loop") stopPick();
+
+    clearRoutes();
+    computeIfReady();
+}
+
+function setupLoopSlider() {
+    const slider = $("distance");
+    const valEl  = $("distance-val");
+    let lastKm = Math.round(parseFloat(slider.value));
+    let timer  = null;
+
+    const syncLabel = () => {
+        const km = Math.round(parseFloat(slider.value));
+        if (valEl) valEl.textContent = `${km} km`;
+        return km;
+    };
+    syncLabel();
+
+    const triggerCompute = () => {
+        clearTimeout(timer);
+        const km = syncLabel();
+        if (km === lastKm) return;
+        lastKm = km;
+        if (state.mode === "loop") { clearRoutes(); computeIfReady(); }
+    };
+
+    slider.addEventListener("input", () => {
+        syncLabel();
+        clearTimeout(timer);
+        timer = setTimeout(triggerCompute, 250);
+    });
+    slider.addEventListener("change", triggerCompute);
+}
+
+// Détour imposé (en km) quand l'interrupteur est actif ; null = automatique (tolérance dégressive)
+function getDetourKm() {
+    const toggle = $("detour-toggle");
+    if (!toggle || toggle.getAttribute("aria-checked") !== "true") return null;
+    return parseFloat($("detour-slider").value);
+}
+
+function setupDetourControls() {
+    const toggle = $("detour-toggle");
+    const slider = $("detour-slider");
+    const valEl  = $("detour-val");
+    if (!toggle || !slider || !valEl) return;
+
+    let timer = null;
+    const syncUI = () => {
+        const on = toggle.getAttribute("aria-checked") === "true";
+        slider.disabled = !on;
+        valEl.textContent = on ? `${Math.round(parseFloat(slider.value))} km` : "Auto";
+    };
+    syncUI();
+
+    toggle.addEventListener("click", () => {
+        const next = toggle.getAttribute("aria-checked") !== "true";
+        toggle.setAttribute("aria-checked", String(next));
+        syncUI();
+        if (state.mode === "ab") computeIfReady();
+    });
+
+    slider.addEventListener("input", () => {
+        syncUI();
+        if (toggle.getAttribute("aria-checked") !== "true") return;
+        clearTimeout(timer);
+        timer = setTimeout(() => { if (state.mode === "ab") computeIfReady(); }, 400);   // calcul plus lourd qu'en mode auto
+    });
+    slider.addEventListener("change", () => {
+        clearTimeout(timer);
+        if (toggle.getAttribute("aria-checked") === "true" && state.mode === "ab") computeIfReady();
+    });
+}
+
+// ─── POINTAGE DU DÉPART / DE LA DESTINATION ────────────────────────────────────
+
+const PICK_UI = {
+    depart:  { button: "btn-pick-depart",  input: "adresse-depart" },
+    arrivee: { button: "btn-pick-arrivee", input: "adresse-arrivee" }
+};
+
+function setupPickButtons() {
+    Object.entries(PICK_UI).forEach(([kind, ui]) => {
+        $(ui.button).addEventListener("click", () => {
+            pick.mode === kind ? stopPick() : startPick(kind);
+        });
+    });
+    document.addEventListener("keydown", e => { if (e.key === "Escape" && pick.mode) stopPick(); });
+}
+
+function startPick(kind) {
+    if (!graph) { showMapMessage("Les données ne sont pas encore chargées.", 3000); return; }
+    pick.mode = kind;
+    map.getCanvas().style.cursor = "crosshair";
+    Object.entries(PICK_UI).forEach(([k, ui]) => $(ui.button).classList.toggle("active", k === kind));
+    showMapMessage(
+        kind === "depart" ? "Clique sur la carte pour placer le point de départ (Échap pour annuler)."
+                          : "Clique sur la carte pour placer la destination (Échap pour annuler).",
+        0, true
+    );
+}
+
+function stopPick() {
+    pick.mode = null;
+    map.getCanvas().style.cursor = "";
+    Object.values(PICK_UI).forEach(ui => $(ui.button).classList.remove("active"));
+    hideMapMessage();
+}
+
+// Clic sur la carte en mode pointage
+function handlePick(lngLat) {
+    const kind = pick.mode;
+    const snap = snapOrWarn(lngLat.lng, lngLat.lat);
+    if (!snap) return;                    // on reste en mode pointage
+
+    stopPick();
+    applyPoint(kind, snap, null);
+}
+
+// Accroche un point (clic ou adresse) au réseau routier ; message si le réseau est trop loin
+function snapOrWarn(lon, lat) {
+    if (!graph) { showMapMessage("Les données ne sont pas encore chargées.", 3000); return null; }
+    const snap = Routing.snapToNode(graph, lon, lat, SNAP_MAX_M);
+    if (!snap) {
+        showMapMessage(`Aucune route à moins de ${SNAP_MAX_M} m de ce point : il est hors de la zone couverte par les données.`, 4500);
+    }
+    return snap;
+}
+
+// Enregistre le point (nœud du graphe), pose le marqueur et lance le calcul si possible.
+// label : texte à afficher dans la barre (adresse) ; null → coordonnées « lat, lon »
+function applyPoint(kind, snap, label) {
+    const node = graph.nodes[snap.node];
+    pick.nodes[kind] = snap.node;
+
+    if (!pick.markers[kind]) {
+        const marker = new maplibregl.Marker({ color: MARKER_COLORS[kind], draggable: true })
+            .setLngLat([node.lon, node.lat])
+            .addTo(map);
+        marker.getElement().title = "Glisser pour déplacer ce point";
+        marker.on("dragstart", () => {
+            if (pick.mode) stopPick();
+            closeMenu();
+        });
+        marker.on("dragend", () => {
+            const { lng, lat } = marker.getLngLat();
+            const newSnap = snapOrWarn(lng, lat);
+            if (!newSnap) {
+                const prev = graph.nodes[pick.nodes[kind]];
+                if (prev) marker.setLngLat([prev.lon, prev.lat]);
+                return;
+            }
+            applyPoint(kind, newSnap, null);
+        });
+        pick.markers[kind] = marker;
+    } else {
+        pick.markers[kind].setLngLat([node.lon, node.lat]);
+    }
+    if (kind === "arrivee") pick.markers[kind].getElement().style.display = state.mode === "ab" ? "" : "none";
+
+    $(PICK_UI[kind].input).value = label || `${node.lat.toFixed(5)}, ${node.lon.toFixed(5)}`;
+
+    computeIfReady();
+}
+
+// ─── RECHERCHE D'ADRESSE (API Géoplateforme / BAN, voir geocoding.js) ──────────
+// Tape une adresse → suggestions → clic ou Entrée → lat/lon → même chemin qu'un pointage sur la carte.
+// On peut aussi taper directement des coordonnées « 48.57610, 7.75320 ».
+
+const SEARCH_DEBOUNCE_MS = 300;
+
+function setupAddressSearch() {
+    Object.keys(PICK_UI).forEach(kind => attachAddressSearch(kind));
+}
+
+function loadRecentAddresses() {
+    try {
+        const raw = localStorage.getItem(RECENT_ADDR_KEY);
+        const arr = raw ? JSON.parse(raw) : [];
+        return Array.isArray(arr) ? arr : [];
+    } catch { return []; }
+}
+
+function saveRecentAddress(entry) {
+    if (!entry || !entry.label || !Number.isFinite(entry.lon) || !Number.isFinite(entry.lat)) return;
+    const list = loadRecentAddresses().filter(r => r.label !== entry.label);
+    list.unshift({ label: entry.label, context: entry.context || "", lon: entry.lon, lat: entry.lat });
+    try { localStorage.setItem(RECENT_ADDR_KEY, JSON.stringify(list.slice(0, 5))); } catch {}
+}
+
+function attachAddressSearch(kind) {
+    const input = $(PICK_UI[kind].input);
+    const list  = $(`suggestions-${kind}`);
+
+    let suggestions = [];
+    let active  = -1;
+    let timer   = null;
+    let abortCtl = null;
+    let requestId = 0;
+
+    const close = () => {
+        list.hidden = true;
+        list.innerHTML = "";
+        suggestions = [];
+        active = -1;
+        input.setAttribute("aria-expanded", "false");
+        input.removeAttribute("aria-activedescendant");
+    };
+
+    const renderStatus = text => {
+        list.innerHTML = "";
+        const li = document.createElement("li");
+        li.className = "status";
+        li.textContent = text;
+        list.appendChild(li);
+        list.hidden = false;
+        input.setAttribute("aria-expanded", "true");
+    };
+
+    const render = (header = "") => {
+        list.innerHTML = "";
+        if (header) {
+            const h = document.createElement("li");
+            h.className = "status";
+            h.textContent = header;
+            list.appendChild(h);
+        }
+        suggestions.forEach((s, i) => {
+            const li = document.createElement("li");
+            li.id = `sugg-${kind}-${i}`;
+            li.setAttribute("role", "option");
+            li.textContent = s.label;
+            if (s.context) {
+                const small = document.createElement("small");
+                small.textContent = s.context;
+                li.appendChild(small);
+            }
+            // mousedown (et non click) : se déclenche avant le blur du champ, qui fermerait la liste
+            li.addEventListener("mousedown", e => { e.preventDefault(); choose(i); });
+            list.appendChild(li);
+        });
+        list.hidden = false;
+        input.setAttribute("aria-expanded", "true");
+        setActive(-1);
+    };
+
+    const optionItems = () => [...list.querySelectorAll('li[role="option"]')];
+
+    const setActive = i => {
+        active = i;
+        const opts = optionItems();
+        opts.forEach((li, j) => li.classList.toggle("active", j === i));
+        if (i >= 0 && opts[i]) {
+            input.setAttribute("aria-activedescendant", `sugg-${kind}-${i}`);
+            opts[i].scrollIntoView({ block: "nearest" });
+        } else {
+            input.removeAttribute("aria-activedescendant");
+        }
+    };
+
+    const showRecents = () => {
+        const recents = loadRecentAddresses();
+        if (!recents.length) { close(); return; }
+        suggestions = recents;
+        render("Adresses récentes");
+    };
+
+    const choose = i => {
+        const s = suggestions[i];
+        if (!s) return;
+        saveRecentAddress(s);
+        close();
+        usePoint(kind, s.lon, s.lat, s.label);
+    };
+
+    const runSearch = async () => {
+        const text = input.value;
+        const myId = ++requestId;
+        abortCtl?.abort();
+        abortCtl = new AbortController();
+
+        if (!text.trim()) { showRecents(); return; }
+        if (text.trim().length < Geocoding.MIN_CHARS || Geocoding.parseCoordinates(text)) { close(); return; }
+
+        renderStatus("Recherche…");
+        try {
+            const c = map.getCenter();
+            const results = await Geocoding.search(text, {
+                limit: 5, bias: { lat: c.lat, lon: c.lng }, signal: abortCtl.signal
+            });
+            if (myId !== requestId) return;       // une saisie plus récente a pris le relais
+            if (!results.length) { renderStatus("Aucune adresse trouvée"); suggestions = []; return; }
+            suggestions = results;
+            render();
+        } catch (err) {
+            if (err.name === "AbortError" || myId !== requestId) return;
+            console.warn("Géocodage indisponible :", err);
+            renderStatus("Service d'adresses indisponible");
+        }
+    };
+
+    input.addEventListener("input", () => {
+        clearTimeout(timer);
+        if (!input.value.trim()) { showRecents(); return; }
+        timer = setTimeout(runSearch, SEARCH_DEBOUNCE_MS);
+    });
+
+    input.addEventListener("keydown", async e => {
+        if (e.key === "ArrowDown" && suggestions.length) {
+            e.preventDefault(); setActive((active + 1) % suggestions.length);
+        } else if (e.key === "ArrowUp" && suggestions.length) {
+            e.preventDefault(); setActive((active - 1 + suggestions.length) % suggestions.length);
+        } else if (e.key === "Escape") {
+            close();
+        } else if (e.key === "Enter") {
+            e.preventDefault();
+            clearTimeout(timer);
+
+            const coords = Geocoding.parseCoordinates(input.value);
+            if (coords) { close(); usePoint(kind, coords.lon, coords.lat, null); return; }
+
+            if (active >= 0) { choose(active); return; }
+            if (input.value.trim().length < Geocoding.MIN_CHARS) return;
+            if (!suggestions.length) await runSearch();   // Entrée avant la fin du délai : on lance tout de suite
+            if (suggestions.length) choose(0);            // sinon : première suggestion
+        }
+    });
+
+    input.addEventListener("blur", () => setTimeout(close, 120));
+    input.addEventListener("focus", () => {
+        if (pick.mode) stopPick();
+        if (!input.value.trim()) showRecents();
+    });
+}
+
+// Point obtenu par une adresse ou des coordonnées saisies
+function usePoint(kind, lon, lat, label) {
+    if (pick.mode) stopPick();
+    const snap = snapOrWarn(lon, lat);
+    if (!snap) return;
+
+    applyPoint(kind, snap, label);
+
+    // Pas encore de trajet calculé : on centre la carte sur le point choisi
+    if (!result) {
+        const node = graph.nodes[snap.node];
+        map.flyTo({ center: [node.lon, node.lat], zoom: Math.max(map.getZoom(), 15), duration: 900 });
+    }
+}
+
+// ─── CALCUL DES ITINÉRAIRES ────────────────────────────────────────────────────
+
+// Curseur continu de 2 à 15 km (valeur arrondie au kilomètre)
+const loopLengthM = () => Math.round(parseFloat($("distance").value)) * 1000;
+
+function computeLoopIfReady() {
+    const src = pick.nodes.depart;
+    if (src === null) return;
+    if (typeof Loops === "undefined") { showMapMessage("loops.js n'est pas chargé.", 4000); return; }
+    showMapMessage("Calcul des boucles…", 1500, true);
+    // laisse le navigateur afficher le message avant le calcul
+    setTimeout(() => {
+        const loops = Loops.computeLoops(graph, src, loopLengthM());
+        if (!loops) { clearRoutes(); showMapMessage("Impossible de construire une boucle depuis ce point.", 4000); return; }
+        console.info("Boucles LS(24) :", loops.stats, "archive :", loops.archive);
+        result = {
+            loop: true,
+            groups: {
+                vegetation: loops.vegetations.map((route, i) => ({ route, color: VEG_COLORS[i], label: `Boucle végétation ${i + 1}` })),
+                eau:        loops.waters.map((route, i) => ({ route, color: EAU_COLORS[i], label: `Boucle eau ${i + 1}` })),
+                bruit:      (loops.noises || []).map((route, i) => ({ route, color: BRUIT_COLORS[i], label: `Boucle calme ${i + 1}` })),
+                vegeeau:    loops.vegeWaters.map((route, i) => ({ route, color: VEGEEAU_COLORS[i], label: `Boucle végé & eau ${i + 1}` })),
+                rapide:     []
+            }
+        };
+        afterCompute();
+    }, 30);
+}
+
+function computeIfReady() {
+    if (state.mode === "loop") { computeLoopIfReady(); return; }
+    const { depart, arrivee } = pick.nodes;
+    if (state.mode !== "ab" || depart === null || arrivee === null) return;
+
+    if (depart === arrivee) {
+        clearRoutes();
+        showMapMessage("Le départ et la destination sont au même endroit.", 3500);
+        return;
+    }
+
+    const detourKm = getDetourKm();
+    if (detourKm !== null) { computeDetourIfReady(depart, arrivee, detourKm); return; }
+
+    const res = Routing.computeRoutes(graph, depart, arrivee);
+    if (!res) {
+        result = null;
+        clearRoutes();
+        showMapMessage("Aucun chemin entre ces deux points dans le réseau chargé.", 4000);
+        return;
+    }
+
+    // A → B : végétation, eau (si présente), calme, végé & eau (si eau présente) et le plus rapide
+    result = {
+        loop: false,
+        groups: {
+            vegetation: [{ route: res.vegetation, color: ROUTE_COLORS.vegetation, label: "Végétation" }],
+            eau:        res.water ? [{ route: res.water, color: ROUTE_COLORS.eau, label: "Eau" }] : [],
+            bruit:      res.noise ? [{ route: res.noise, color: ROUTE_COLORS.bruit, label: "Moins de bruit" }] : [],
+            vegeeau:    res.vegeWater ? [{ route: res.vegeWater, color: ROUTE_COLORS.vegeeau, label: "Végé & eau" }] : [],
+            rapide:     [{ route: res.fastest, color: ROUTE_COLORS.rapide, label: "Le plus rapide" }]
+        }
+    };
+    afterCompute();
+}
+
+// Détour imposé : l'itinéraire végétation (et eau) fait « plus court + N km » (± 2 %), avec le maximum de végétation (voir loops.js)
+let detourToken = 0, detourPending = false;
+function computeDetourIfReady(depart, arrivee, km) {
+    if (typeof Loops === "undefined") { showMapMessage("loops.js n'est pas chargé.", 4000); return; }
+    const token = ++detourToken;
+    detourPending = true;
+    showMapMessage("Calcul de l'itinéraire avec détour…", 0, true);
+    setTimeout(() => {                                    // laisse le navigateur afficher le message
+        if (token !== detourToken) return;                // un choix plus récent a pris le relais
+        detourPending = false;
+        const d = Loops.computeDetour(graph, depart, arrivee, km * 1000);
+        if (!d) { result = null; clearRoutes(); showMapMessage("Aucun chemin entre ces deux points dans le réseau chargé.", 4000); return; }
+        console.info("Détour imposé :", d.stats);
+        const plus = r => ` (+${kmText(r.detour)})`;
+        result = {
+            loop: false,
+            groups: {
+                vegetation: [{ route: d.vegetation, color: ROUTE_COLORS.vegetation, label: "Végétation" + plus(d.vegetation) }],
+                eau:        d.water ? [{ route: d.water, color: ROUTE_COLORS.eau, label: "Eau" + plus(d.water) }] : [],
+                bruit:      d.noise ? [{ route: d.noise, color: ROUTE_COLORS.bruit, label: "Moins de bruit" + plus(d.noise) }] : [],
+                vegeeau:    d.vegeWater ? [{ route: d.vegeWater, color: ROUTE_COLORS.vegeeau, label: "Végé & eau" + plus(d.vegeWater) }] : [],
+                rapide:     [{ route: d.fastest, color: ROUTE_COLORS.rapide, label: "Le plus rapide" }]
+            }
+        };
+        afterCompute();
+        const got = d.vegetation.detour;
+        if (Math.abs(got - km * 1000) > d.tolerance) {
+            showMapMessage(`Détour obtenu : +${kmText(got)} (demandé : ${km} km). Le réseau ne permet pas mieux ici.`, 5000);
+        } else hideMapMessage();
+    }, 30);
+}
+
+function resetSelectionUI() {
+    state.selected = null;
+    state.variant  = 0;
+    closeMenu();
+    document.querySelectorAll("#page-calc .itin-btn").forEach(b => b.classList.remove("active"));
+    $("env-section").hidden = true;
+    updateHealth(null);
+    updateExportButton();
+    updateLegend();
+}
+
+// Après un calcul : met à jour les boutons et affiche le meilleur itinéraire de chaque catégorie
+function afterCompute() {
+    resetSelectionUI();
+    updateItineraryButtons(result);
+    showRoutes(null, 0, false);
+    fitToRoutes(shownItems(null).map(it => it.alt.route));
+    updateLegend();
+}
+
+const groupAlts = g => (result && result.groups[g]) || [];
+
+function clearRoutes() {
+    result = null;
+    detourToken++;                                    // annule un calcul de détour en attente
+    if (detourPending) { detourPending = false; hideMapMessage(); }
+    animationId++;                                    // interrompt une animation en cours
+    map.getSource?.("itineraire") && map.getSource("itineraire").setData(emptyCollection());
+    resetSelectionUI();
+
+    const idle = state.mode === "loop" ? "Place le point de départ" : "Place le départ et la destination";
+    ["vegetation", "eau", "bruit", "rapide", "vegeeau"].forEach(type => {
+        const btn = $(`btn-itin-${type}`);
+        btn.disabled = true;
+        btn.querySelector("small").textContent = ((type === "eau" || type === "vegeeau") && !(graph && graph.hasWater))
+            ? "Données eau à venir"
+            : (type === "bruit" && !(graph && graph.hasNoise))
+            ? "Données bruit à venir"
+            : idle;
+    });
+}
+
+// ─── BOUTONS DES ITINÉRAIRES ───────────────────────────────────────────────────
+
+function setupItineraryButtons() {
+    $("btn-itin-vegetation").closest(".itineraires-bar").dataset.mode = state.mode;
+
+    ["vegetation", "eau", "bruit", "rapide", "vegeeau"].forEach(g => {
+        $(`btn-itin-${g}`).addEventListener("click", () => {
+            if (!result || !groupAlts(g).length) return;
+            if (state.selected !== g) activateGroup(g, 0, true);   // 1er clic : on met ce groupe en avant (+ menu en mode boucle)
+            else if (result.loop) toggleMenu(g);                   // clics suivants : menu des 3 boucles
+        });
+    });
+
+    // le menu se ferme au clic ailleurs ou sur Échap
+    document.addEventListener("click", e => {
+        if (!e.target.closest("#itin-menu") && !e.target.closest(".itin-btn")) closeMenu();
+    });
+    document.addEventListener("keydown", e => { if (e.key === "Escape") closeMenu(); });
+}
+
+const kmText     = m => (m / 1000).toFixed(1).replace(".", ",") + " km";
+const pctVege    = r => Math.round((r.classScoreVege ?? r.score) * 100) + " % de végétation";
+const pctEau     = r => Math.round((r.classScoreEau ?? r.scoreEau) * 100) + " % d'eau";
+const pctVegeEau = r => `${Math.round((r.classScoreVege ?? r.score) * 100)} % végé · ${Math.round((r.classScoreEau ?? r.scoreEau ?? 0) * 100)} % eau`;
+const dbText     = r => (r.avgBruit ?? 0).toFixed(1).replace(".", ",") + " dB moy.";
+
+function updateItineraryButtons(res) {
+    const info = (g, metric) => {
+        const alts = groupAlts(g);
+        const btn = $(`btn-itin-${g}`);
+        if (!alts.length) {
+            btn.disabled = true;
+            btn.classList.remove("active");
+            if (g === "eau" || g === "vegeeau") {
+                btn.querySelector("small").textContent = (graph && graph.hasWater)
+                    ? "Pas d'eau à proximité (0 %)"
+                    : "Données eau à venir";
+            } else if (g === "bruit") {
+                btn.querySelector("small").textContent = "Données bruit à venir";
+            }
+            return;
+        }
+        const n = alts.length;
+        const r = alts[0].route;
+        setButtonInfo(g, `${kmText(r.length)} · ${metric(r)}` + (res.loop ? ` · ${n} boucle${n > 1 ? "s" : ""}` : ""));
+    };
+    info("vegetation", pctVege);
+    info("eau", pctEau);
+    info("bruit", dbText);
+    info("rapide", pctVege);
+    info("vegeeau", pctVegeEau);
+}
+
+function setButtonInfo(type, text) {
+    const btn = $(`btn-itin-${type}`);
+    btn.disabled = false;
+    btn.querySelector("small").textContent = text;
+}
+
+// ─── MENU DES BOUCLES (au-dessus du bouton cliqué, mode boucle seulement) ──────
+
+function getMenu() {
+    let menu = $("itin-menu");
+    if (!menu) {
+        menu = document.createElement("div");
+        menu.id = "itin-menu";
+        menu.className = "itin-menu";
+        menu.setAttribute("role", "menu");
+        menu.hidden = true;
+        document.querySelector("#page-calc .itineraires-bar").appendChild(menu);
+    }
+    return menu;
+}
+
+function renderMenu(group) {
+    const menu = getMenu();
+    menu.dataset.group = group;
+    menu.innerHTML = "";
+    const pct = group === "eau" ? pctEau : group === "vegeeau" ? pctVegeEau : group === "bruit" ? dbText : pctVege;
+    groupAlts(group).forEach((alt, i) => {
+        const on = state.selected === group && i === state.variant;
+        const b = document.createElement("button");
+        b.type = "button";
+        b.setAttribute("role", "menuitemradio");
+        b.setAttribute("aria-checked", String(on));
+        b.style.setProperty("--sw", alt.color);
+        b.classList.toggle("active", on);
+        b.innerHTML = `<span class="dot"></span><span>${escapeHtml(alt.label)}` +
+            `<small>${kmText(alt.route.length)} · ${pct(alt.route)}</small></span>`;
+        b.addEventListener("click", () => { activateGroup(group, i, false); closeMenu(); });
+        menu.appendChild(b);
+    });
+}
+
+function openMenu(group) {
+    if (!result || !result.loop) return;
+    const btn = $(`btn-itin-${group}`), menu = getMenu();
+    renderMenu(group);
+    menu.style.left  = btn.offsetLeft + "px";
+    menu.style.width = btn.offsetWidth + "px";
+    menu.hidden = false;
+}
+function closeMenu() { const m = $("itin-menu"); if (m) m.hidden = true; }
+function toggleMenu(group) {
+    const m = getMenu();
+    if (m.hidden || m.dataset.group !== group) openMenu(group); else closeMenu();
+}
+
+// Met en avant un itinéraire : tracé (animé), panneau de gauche (environnement, composition, kcal)
+function activateGroup(group, index, withMenu) {
+    const alts = groupAlts(group);
+    if (!alts.length) return;
+    state.selected = group;
+    state.variant  = Math.min(index, alts.length - 1);
+    document.querySelectorAll("#page-calc .itin-btn").forEach(b => b.classList.toggle("active", b.dataset.type === group));
+
+    const route = alts[state.variant].route;
+    showRoutes(group, state.variant, true);
+    updateEnvironment(group, route);
+    updateHealth(route);
+    updateExportButton();
+    updateLegend();
+    if (result.loop) { renderMenu(group); if (withMenu) openMenu(group); }
+}
+
+const LEGEND_AB_META = [
+    ["vegetation", ROUTE_COLORS.vegetation, "Itinéraire végétation"],
+    ["eau",        ROUTE_COLORS.eau,        "Itinéraire eau"],
+    ["bruit",      ROUTE_COLORS.bruit,      "Itinéraire calme"],
+    ["vegeeau",    ROUTE_COLORS.vegeeau,    "Itinéraire végé & eau"],
+    ["rapide",     ROUTE_COLORS.rapide,     "Itinéraire rapide"]
+];
+
+const LEGEND_LOOP_META = [
+    ["vegetation", VEG_COLORS[0],     "Itinéraire végétation"],
+    ["eau",        EAU_COLORS[0],     "Itinéraire eau"],
+    ["bruit",      BRUIT_COLORS[0],   "Itinéraire calme"],
+    ["vegeeau",    VEGEEAU_COLORS[0], "Itinéraire végé & eau"]
+];
+
+function updateLegend() {
+    const el = $("map-legend");
+    if (!el) return;
+    el.innerHTML = "";
+
+    const addRow = (colors, label) => {
+        const row = document.createElement("div");
+        row.className = "legend-row";
+        const lines = document.createElement("span");
+        lines.className = "legend-lines";
+        lines.setAttribute("aria-hidden", "true");
+        colors.forEach(c => {
+            const i = document.createElement("i");
+            i.style.background = c;
+            lines.appendChild(i);
+        });
+        row.appendChild(lines);
+        row.appendChild(document.createTextNode(label));
+        el.appendChild(row);
+    };
+
+    if (state.mode === "loop") {
+        if (state.selected && result && groupAlts(state.selected).length) {
+            groupAlts(state.selected).forEach(alt => addRow([alt.color], alt.label));
+            return;
+        }
+        const entries = result
+            ? LEGEND_LOOP_META.filter(([g]) => groupAlts(g).length)
+            : LEGEND_LOOP_META;
+        entries.forEach(([, color, label]) => addRow([color], label));
+        return;
+    }
+
+    const entries = result
+        ? LEGEND_AB_META.filter(([g]) => groupAlts(g).length)
+        : LEGEND_AB_META;
+    entries.forEach(([, color, label]) => addRow([color], label));
+}
+
+// ─── ANIMATION DU TRACÉ (≈ 1 s) ────────────────────────────────────────────────
+
+let animationId = 0;
+
+// Itinéraires dessinés :
+//  · A → B : le meilleur de chaque groupe, tous en même temps ;
+//  · boucle : sans choix, les 3 meilleurs (végétation, eau, végé & eau) ; avec un choix, les 3 boucles du groupe choisi.
+// Celui qui est sélectionné est épais et animé ; les autres restent visibles, plus fins et atténués.
+function shownItems(selGroup) {
+    const items = [];
+    const add = (g, i) => items.push({ group: g, idx: i, alt: groupAlts(g)[i] });
+    if (result.loop && selGroup) groupAlts(selGroup).forEach((_, i) => add(selGroup, i));
+    else ["vegetation", "eau", "bruit", "rapide", "vegeeau"].forEach(g => { if (groupAlts(g).length) add(g, 0); });
+    return items;
+}
+
+function showRoutes(selGroup, selIdx, animate) {
+    const id  = ++animationId;
+    const src = map.getSource("itineraire");
+    if (!src || !result) return;
+    const items = shownItems(selGroup);
+    const isSel = it => it.group === selGroup && it.idx === selIdx;
+
+    const collection = partial => ({
+        type: "FeatureCollection",
+        features: items.map(it => ({
+            type: "Feature",
+            properties: {
+                color: it.alt.color,
+                active: selGroup === null || isSel(it),
+                group: it.group,
+                idx: it.idx
+            },
+            geometry: { type: "LineString", coordinates: (partial && isSel(it)) ? partial : it.alt.route.coords }
+        })).filter(f => f.geometry.coordinates.length >= 2)
+    });
+
+    const sel = items.find(isSel);
+    if (!animate || !sel || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        src.setData(collection(null));
+        return;
+    }
+
+    const line  = turf.lineString(sel.alt.route.coords);
+    const total = turf.length(line, { units: "meters" });
+    const start = performance.now();
+
+    const frame = now => {
+        if (id !== animationId) return;               // une autre sélection a pris le relais
+        const t    = Math.min(1, (now - start) / ANIMATION_MS);
+        const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+
+        if (t >= 1) { src.setData(collection(null)); return; }
+
+        const dist = total * ease;
+        src.setData(collection(dist > 0.5
+            ? turf.lineSliceAlong(line, 0, dist, { units: "meters" }).geometry.coordinates : []));
+        requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+}
+
+function fitToRoutes(routes) {
+    const coords = routes.flatMap(r => r.coords);
+    const bbox = turf.bbox(turf.lineString(coords));
+    // Marge à droite pour que le tracé et les marqueurs ne passent pas sous la légende fixe
+    const w = map.getContainer().clientWidth;
+    const padding = { top: 90, bottom: 70, left: 70, right: Math.min(230, Math.round(w * 0.28)) };
+    map.fitBounds([[bbox[0], bbox[1]], [bbox[2], bbox[3]]], { padding, duration: 800 });
+}
+
+// ─── PANNEAU : ENVIRONNEMENT, COMPOSITION, SANTÉ ───────────────────────────────
+
+const ENV_META = {
+    veg:    { cls: "seg-vert",  label: "Végétation" },
+    eau:    { cls: "seg-bleu",  label: "Eau" },
+    mix:    { cls: "seg-mix",   label: "Mix végé / eau" },
+    urbain: { cls: "seg-blanc", label: "Urbain" }
+};
+
+function stepCategory(step) {
+    const cat = (step.classeGeneral || (step.vege ? "vege" : "autre")).toLowerCase();
+    if (cat === "vege") return "veg";
+    if (cat === "eau") return "eau";
+    if (cat === "vegeeau" || cat === "vege_eau" || cat === "vege-eau") return "mix";
+    return "urbain";
+}
+
+function updateEnvironment(type, route) {
+    $("env-section").hidden = false;
+
+    // Barre : végétation (vert), eau (bleu), mix végé/eau (dégradé), urbain (blanc)
+    const bar = $("env-bar");
+    bar.innerHTML = "";
+
+    const runs = [];
+    route.steps.forEach(s => {
+        const cat = stepCategory(s);
+        const last = runs[runs.length - 1];
+        if (last && last.cat === cat) last.length += s.length;
+        else runs.push({ cat, length: s.length });
+    });
+    runs.forEach(r => addBarSegment(bar, ENV_META[r.cat], r.length));
+    $("env-total").textContent = (route.length / 1000).toFixed(1).replace(".", ",") + " km";
+
+    // Composition (treemap) calculée à partir du champ « classe_general » : autre / eau / vege / vegeeau
+    renderTreemap(computeTreemapParts(route));
+}
+
+function computeTreemapParts(route) {
+    const totals = { veg: 0, eau: 0, mix: 0, urbain: 0 };
+    let totalLen = 0;
+
+    for (const s of route.steps || []) {
+        const len = s.length || 0;
+        totalLen += len;
+        totals[stepCategory(s)] += len;
+    }
+
+    if (totalLen <= 0) return { veg: 0, eau: 0, mix: 0, urbain: 100 };
+
+    const keys = ["veg", "eau", "mix", "urbain"];
+    const exact = keys.map(k => ({ k, pct: (100 * totals[k]) / totalLen }));
+    const rounded = {};
+    let sum = 0;
+    for (const item of exact) {
+        const floor = Math.floor(item.pct);
+        rounded[item.k] = floor;
+        sum += floor;
+    }
+    exact.sort((a, b) => (b.pct - Math.floor(b.pct)) - (a.pct - Math.floor(a.pct)));
+    for (let i = 0; i < 100 - sum; i++) {
+        rounded[exact[i % exact.length].k]++;
+    }
+    return rounded;
+}
+
+function addBarSegment(bar, meta, length) {
+    const seg = document.createElement("span");
+    seg.className = meta.cls;
+    seg.style.flex = String(length);
+    seg.title = `${meta.label} (${Math.round(length)} m)`;
+    bar.appendChild(seg);
+}
+
+// Deux rangées comme sur la maquette : [Végétation | Eau] au-dessus, [Mix | Urbain] en dessous.
+// Les cellules à 0 % sont masquées.
+function renderTreemap(parts) {
+    const el = $("treemap");
+    el.innerHTML = "";
+
+    const rows = [
+        [["Végétation", "veg"], ["Eau", "eau"]],
+        [["Mix végétation / eau", "mix"], ["Urbain", "urbain"]]
+    ];
+
+    rows.forEach(cells => {
+        const sum = cells.reduce((s, [, k]) => s + parts[k], 0);
+        if (sum <= 0) return;
+
+        const row = document.createElement("div");
+        row.className = "tm-row";
+        row.style.flex = String(sum);
+
+        cells.forEach(([label, key]) => {
+            if (parts[key] <= 0) return;
+            const cell = document.createElement("div");
+            cell.className = `tm-cell tm-${key}`;
+            cell.style.flex = String(parts[key]);
+            cell.innerHTML = `<span>${label}</span><strong>${parts[key]} %</strong>`;
+            row.appendChild(cell);
+        });
+        el.appendChild(row);
+    });
+}
+
+function setupHealthInputs() {
+    const refresh = () => {
+        const cur = getSelectedItinerary();
+        updateHealth(cur ? cur.route : null);
+    };
+    $("user-sexe")?.addEventListener("change", refresh);
+    $("user-poids")?.addEventListener("input", refresh);
+    updateHealth(null);
+}
+
+function updateHealth(route) {
+    const sexe = $("user-sexe")?.value || "";
+    const rawW = parseFloat($("user-poids")?.value);
+    const hasW = Number.isFinite(rawW) && rawW > 0;
+    const kg   = hasW ? rawW : (DEFAULT_WEIGHT[sexe] || DEFAULT_WEIGHT.default);
+    const ref  = DAILY_KCAL_REF[sexe] || DAILY_KCAL_REF.default;
+
+    if (!route) {
+        ["marche", "course"].forEach(act => {
+            if ($(`kcal-${act}`)) $(`kcal-${act}`).textContent = "–";
+            if ($(`pct-${act}`))  $(`pct-${act}`).textContent  = "–";
+        });
+    } else {
+        const km = route.length / 1000;
+        Object.entries(ACTIVITY_RATES).forEach(([act, rate]) => {
+            const kcal = Math.round(rate * kg * km);
+            const pct  = Math.round((kcal / ref) * 100);
+            if ($(`kcal-${act}`)) $(`kcal-${act}`).textContent = `${kcal}`;
+            if ($(`pct-${act}`))  $(`pct-${act}`).textContent  = `${pct} %`;
+        });
+    }
+
+    const noteEl = $("health-note");
+    if (!noteEl) return;
+    if (hasW) {
+        noteEl.textContent = `Calculé pour ${Math.round(kg)} kg${sexe ? ` (${sexe})` : ""}.`;
+    } else if (sexe === "femme") {
+        noteEl.textContent = `Calculé pour une femme moyenne (${kg} kg).`;
+    } else {
+        noteEl.textContent = `Calculé pour un homme moyen (${kg} kg).`;
+    }
+}
+
+// ─── EXPORT GPX ────────────────────────────────────────────────────────────────
+
+function setupExportButton() {
+    const btn = $("btn-export-gpx");
+    if (!btn) return;
+    btn.addEventListener("click", exportSelectedRouteGpx);
+    updateExportButton();
+}
+
+function getSelectedItinerary() {
+    if (!result || !state.selected) return null;
+    const alts = groupAlts(state.selected);
+    return alts[state.variant] || null;
+}
+
+function updateExportButton() {
+    const btn = $("btn-export-gpx");
+    if (!btn) return;
+    const item = getSelectedItinerary();
+    const ready = Boolean(item && item.route && item.route.coords && item.route.coords.length >= 2);
+    btn.disabled = !ready;
+    btn.title = ready
+        ? `Télécharger l'itinéraire « ${item.label} » au format GPX`
+        : "Sélectionnez un itinéraire sur la carte pour l'exporter en GPX";
+}
+
+function buildGpx(item) {
+    const route = item.route;
+    const name = item.label || "Itinéraire";
+    const km = (route.length / 1000).toFixed(2).replace(".", ",");
+    const vegPct = Math.round((route.classScoreVege ?? route.score ?? 0) * 100);
+    const eauPct = Math.round((route.classScoreEau ?? route.scoreEau ?? 0) * 100);
+    const parts = [`Distance : ${km} km`, `Végétation : ${vegPct} %`];
+    if (eauPct > 0) parts.push(`Eau : ${eauPct} %`);
+    if (state.selected === "bruit" || route.avgBruit > 0) parts.push(`Bruit moyen : ${dbText(route)}`);
+    const desc = parts.join(" · ");
+    const time = new Date().toISOString();
+
+    const trkpts = route.coords
+        .filter(c => Array.isArray(c) && Number.isFinite(c[0]) && Number.isFinite(c[1]))
+        .map(([lon, lat]) => `      <trkpt lat="${lat.toFixed(6)}" lon="${lon.toFixed(6)}"></trkpt>`)
+        .join("\n");
+
+    return [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<gpx version="1.1" creator="Calculateur d\'itinéraire nature" xmlns="http://www.topografix.com/GPX/1/1" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.topografix.com/GPX/1/1 http://www.topografix.com/GPX/1/1/gpx.xsd">',
+        '  <metadata>',
+        `    <name>${escapeHtml(name)}</name>`,
+        `    <desc>${escapeHtml(desc)}</desc>`,
+        `    <time>${time}</time>`,
+        '  </metadata>',
+        '  <trk>',
+        `    <name>${escapeHtml(name)}</name>`,
+        `    <desc>${escapeHtml(desc)}</desc>`,
+        '    <type>walking</type>',
+        '    <trkseg>',
+        trkpts,
+        '    </trkseg>',
+        '  </trk>',
+        '</gpx>',
+        ''
+    ].join("\n");
+}
+
+function slugifyFilename(text) {
+    const slug = String(text || "itineraire")
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "");
+    return `itineraire-${slug || "export"}.gpx`;
+}
+
+function exportSelectedRouteGpx() {
+    const item = getSelectedItinerary();
+    if (!item || !item.route || !item.route.coords || item.route.coords.length < 2) {
+        showMapMessage("Sélectionnez d'abord un itinéraire à exporter.", 3500);
+        return;
+    }
+
+    const gpx = buildGpx(item);
+    const blob = new Blob([gpx], { type: "application/gpx+xml;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = slugifyFilename(item.label);
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+// ─── UTILITAIRES ───────────────────────────────────────────────────────────────
+
+function emptyCollection() {
+    return { type: "FeatureCollection", features: [] };
+}
+
+function fitToData(primary, fallback) {
+    try {
+        const source = primary?.features?.length ? primary : fallback;
+        if (!source?.features?.length) return;
+        const [minX, minY, maxX, maxY] = turf.bbox(source);
+        if ([minX, minY, maxX, maxY].every(Number.isFinite)) {
+            map.fitBounds([[minX, minY], [maxX, maxY]], { padding: 40, duration: 0 });
+        }
+    } catch (err) {
+        console.warn("Impossible de cadrer la carte sur les données :", err);
+    }
+}
+
+// Les GeoJSON doivent être exportés en EPSG:4326 (longitude / latitude), sinon rien ne s'affiche.
+function warnIfNotWGS84(geojson, name) {
+    const first = firstCoordinate(geojson);
+    if (first && (Math.abs(first[0]) > 180 || Math.abs(first[1]) > 90)) {
+        console.warn(`Les coordonnées de « ${name} » ne semblent pas être en EPSG:4326 ` +
+                     `(ex. ${first}). Réexporte le fichier en WGS 84.`);
+        showMapMessage(`Les données « ${name} » ne sont pas en WGS 84 (EPSG:4326) : réexporte le GeoJSON dans ce système.`);
+    }
+}
+
+function firstCoordinate(geojson) {
+    let node = geojson?.features?.[0]?.geometry?.coordinates ?? geojson?.geometry?.coordinates;
+    while (Array.isArray(node) && Array.isArray(node[0])) node = node[0];
+    return Array.isArray(node) ? node : null;
+}
+
+// Message sur la carte. durationMs > 0 : disparaît tout seul ; info = true : style neutre (non-erreur)
+let messageTimer = null;
+function showMapMessage(text, durationMs = 0, info = false) {
+    const el = $("map-message");
+    if (!el) return;
+    clearTimeout(messageTimer);
+    el.textContent = text;
+    el.classList.toggle("info", info);
+    el.hidden = false;
+    if (durationMs > 0) messageTimer = setTimeout(hideMapMessage, durationMs);
+}
+
+function hideMapMessage() {
+    clearTimeout(messageTimer);
+    const el = $("map-message");
+    if (el) el.hidden = true;
+}
+
+function escapeHtml(str) {
+    return str.replace(/[&<>"']/g, c => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    }[c]));
+}
+
+
+
+
+================================================================================
+FICHIER : geocoding.js
+================================================================================
+
+/* =============================================================================
+   geocoding.js : adresse → latitude / longitude
+
+   Service : API de géocodage de la Géoplateforme (IGN), qui a repris l'API Adresse
+   de la Base Adresse Nationale. Pas de clé nécessaire.
+        https://data.geopf.fr/geocodage/search/?q=...&limit=5&autocomplete=1&lat=..&lon=..
+   Réponse : GeoJSON (FeatureCollection). Chaque feature a
+        geometry.coordinates = [longitude, latitude]
+        properties.label     = libellé complet (ex. « 1 Avenue de l'Europe 67000 Strasbourg »)
+        properties.context   = département, région
+   Limite indiquée par l'IGN : 50 requêtes / seconde / IP.
+
+   Ancienne adresse (api-adresse.data.gouv.fr) : en cours d'arrêt au profit de celle-ci.
+============================================================================= */
+
+(function (root) {
+    "use strict";
+
+    const ENDPOINT  = "https://data.geopf.fr/geocodage/search/";
+    const MIN_CHARS = 3;                 // en dessous, l'API refuse la requête
+
+    /**
+     * Reconnaît des coordonnées saisies à la main : « 48.57610, 7.75320 » (latitude, longitude).
+     * Les deux nombres doivent avoir une partie décimale avec un point, pour ne pas confondre
+     * avec une adresse (« 12 34 »). Séparateur : virgule, point-virgule ou espace.
+     * C'est le format que la carte écrit dans le champ après un pointage.
+     */
+    function parseCoordinates(text) {
+        if (typeof text !== "string") return null;
+        const m = text.trim().match(/^(-?\d{1,3}\.\d+)\s*[,;\s]\s*(-?\d{1,3}\.\d+)$/);
+        if (!m) return null;
+        const lat = parseFloat(m[1]), lon = parseFloat(m[2]);
+        if (Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
+        return { lat, lon };
+    }
+
+    /**
+     * Cherche des adresses.
+     * @param {string} query            texte tapé par l'utilisateur
+     * @param {object} [opts]
+     * @param {number} [opts.limit=5]   nombre de suggestions
+     * @param {{lat:number, lon:number}} [opts.bias]  favorise les résultats proches de ce point
+     * @param {AbortSignal} [opts.signal]             pour annuler une requête devenue inutile
+     * @param {Function} [opts.fetchFn]               (tests) remplace fetch
+     * @returns {Promise<Array<{label, context, type, lon, lat}>>}
+     */
+    async function search(query, opts = {}) {
+        const q = (query || "").trim();
+        if (q.length < MIN_CHARS) return [];
+
+        const params = new URLSearchParams({
+            q: q.slice(0, 200),
+            limit: String(opts.limit || 5),
+            autocomplete: "1"
+        });
+        if (opts.bias && Number.isFinite(opts.bias.lat) && Number.isFinite(opts.bias.lon)) {
+            params.set("lat", opts.bias.lat.toFixed(5));
+            params.set("lon", opts.bias.lon.toFixed(5));
+        }
+
+        const doFetch = opts.fetchFn || ((url, init) => fetch(url, init));
+        const response = await doFetch(`${ENDPOINT}?${params}`, {
+            signal: opts.signal,
+            headers: { accept: "application/json" }
+        });
+        if (!response.ok) throw new Error(`Géocodage : HTTP ${response.status}`);
+
+        const data = await response.json();
+        return (data.features || []).map(f => {
+            const c = f.geometry && f.geometry.coordinates;
+            const p = f.properties || {};
+            if (!Array.isArray(c) || !Number.isFinite(+c[0]) || !Number.isFinite(+c[1])) return null;
+            return {
+                label:   p.label || p.name || "Adresse",
+                context: p.context || "",
+                type:    p.type || "",
+                lon:     +c[0],
+                lat:     +c[1]
+            };
+        }).filter(Boolean);
+    }
+
+    const api = { search, parseCoordinates, ENDPOINT, MIN_CHARS };
+    if (typeof module !== "undefined" && module.exports) module.exports = api;
+    else root.Geocoding = api;
+
+})(typeof window !== "undefined" ? window : globalThis);
+
+
+
+================================================================================
+FICHIER : index.html
+================================================================================
+
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Calculateur d'itinéraire en reconnexion avec la nature</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%234D7C0F'/%3E%3Cpath d='M16 7c-4.5 4.5-6 8.5-6 11a6 6 0 0 0 12 0c0-2.5-1.5-6.5-6-11z' fill='%23E6F2D0'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="story.css" />
+  <link href="https://unpkg.com/maplibre-gl@2.1.9/dist/maplibre-gl.css" rel="stylesheet" />
+</head>
+<body>
+
+  <!-- ═══════════════ PAGE 1 : PRÉSENTATION ═══════════════ -->
+  <header class="hero" id="intro">
+    <div class="hero-inner">
+      <h1 class="site-title">Calculateur par apprentissage IA quantique d'itinéraire en reconnection avec la nature</h1>
+      <p class="home-intro">Vous pourrez utiliser ce site pour choisir des itinéraires plus en lien avec la nature.</p>
+      <p class="hero-list-title">Vous aurez accès aux itinéraires suivants :</p>
+      <ul class="hero-routes">
+        <li class="hr-rapide" data-gif="rapide.gif">Le plus rapide</li>
+        <li class="hr-veg" data-gif="vegetation.gif">À proximité de la végétation</li>
+        <li class="hr-eau" data-gif="eau.gif">À proximité de l'eau</li>
+        <li class="hr-air" data-gif="sonore.gif">Avec le moins de pollution sonore</li>
+      </ul>
+      <div class="hero-actions">
+        <button type="button" class="btn-blue" id="btn-open-calc">Accéder au calculateur</button>
+        <button type="button" class="btn-ghost" id="btn-tuto">Tutoriel</button>
+        <button type="button" class="btn-ghost btn-theme-sync" id="btn-theme-hero" aria-pressed="false" title="Basculer le mode sombre">Mode sombre</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ═══════════════ PAGE 2 : CALCULATEUR ═══════════════ -->
+  <div class="pages show-calc" id="pages">
+    <div class="pages-inner">
+
+      <!-- Ancienne page d'accueil conservée dans le DOM (masquée) pour ne pas casser app.js -->
+      <section class="page page-home" id="page-home" aria-label="Accueil">
+        <div class="home">
+          <h1 class="site-title">Calculateur par apprentissage IA quantique d'itinéraire en reconnection avec la nature</h1>
+          <p class="home-intro">Ce site web permet de calculer un itinéraire à pied qui traverse un maximum de végétation, tout en limitant le détour par rapport au chemin le plus court.</p>
+          <div class="home-steps">
+            <p>Pour utiliser le site web :</p>
+            <ul>
+              <li>Sélectionner votre type d'itinéraire (boucle ou départ → arrivée)</li>
+              <li>Choisir votre trajet</li>
+              <li>Choisir votre type d'itinéraire (végétation, eau ou rapide)</li>
+            </ul>
+          </div>
+          <div class="home-actions">
+            <button type="button" class="btn-blue" id="btn-go-calc">Accéder au calculateur quantique</button>
+            <button type="button" class="btn-blue" id="btn-data">Base de données (couches)</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="page page-calc" id="page-calc" aria-label="Calculateur d'itinéraire">
+        <aside class="panel">
+          <div class="panel-top-actions">
+            <button type="button" class="btn-blue btn-home" id="btn-home">Accueil</button>
+            <button type="button" class="btn-blue btn-export" id="btn-export-gpx" disabled title="Sélectionnez un itinéraire sur la carte pour l'exporter en GPX">
+              <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M5 20h14v-2H5v2zm8-17h-2v9.17l-3.59-3.58L6 10l6 6 6-6-1.41-1.41L13 12.17V3z"/></svg>
+              Exporter GPX
+            </button>
+          </div>
+          <div class="panel-block">
+            <span class="panel-title">Type d'itinéraire</span>
+            <div class="seg" role="group" aria-label="Type d'itinéraire">
+              <button type="button" class="seg-btn" data-mode="loop" aria-pressed="false">Boucle</button>
+              <button type="button" class="seg-btn active" data-mode="ab" aria-pressed="true">Départ → Arrivé</button>
+            </div>
+          </div>
+          <div class="encart" id="encart" data-mode="ab">
+            <div class="encart-block loop-only">
+              <label class="panel-title" for="distance">Distance de la boucle</label>
+              <div class="slider-row">
+                <div class="slider-wrap">
+                  <input type="range" id="distance" class="slider" min="2" max="15" step="any" value="5">
+                  <div class="slider-ticks"><span>2 km</span><span>15 km</span></div>
+                </div>
+                <span class="slider-value" id="distance-val">5 km</span>
+              </div>
+            </div>
+            <div class="encart-block ab-only">
+              <label class="panel-title" for="detour-slider">Détour imposé</label>
+              <div class="detour-row">
+                <button type="button" class="toggle-switch" id="detour-toggle" role="switch" aria-checked="false" aria-label="Imposer un détour de N km" title="OFF : valeurs par défaut · ON : valeur du curseur">
+                  <span class="toggle-thumb" aria-hidden="true"></span>
+                </button>
+                <div class="slider-wrap">
+                  <input type="range" id="detour-slider" class="slider" min="1" max="15" step="1" value="2" disabled>
+                  <div class="slider-ticks"><span>1 km</span><span>15 km</span></div>
+                </div>
+                <span class="slider-value" id="detour-val">Auto</span>
+              </div>
+            </div>
+            <div class="encart-block">
+              <label class="panel-title" for="adresse-depart">Point de départ</label>
+              <div class="search-row">
+                <div class="search-field">
+                  <input type="text" id="adresse-depart" class="search-input" placeholder="Choisissez un point de départ" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="suggestions-depart">
+                  <ul class="suggestions" id="suggestions-depart" role="listbox" hidden></ul>
+                </div>
+                <button type="button" class="pick-btn" id="btn-pick-depart" title="Choisir sur la carte" aria-label="Choisir le départ sur la carte">
+                  <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 2a7 7 0 0 0-7 7c0 5.25 7 13 7 13s7-7.75 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/></svg>
+                </button>
+              </div>
+            </div>
+            <div class="encart-block ab-only">
+              <label class="panel-title" for="adresse-arrivee">Destination</label>
+              <div class="search-row">
+                <div class="search-field">
+                  <input type="text" id="adresse-arrivee" class="search-input" placeholder="Choisissez une destination" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="suggestions-arrivee">
+                  <ul class="suggestions" id="suggestions-arrivee" role="listbox" hidden></ul>
+                </div>
+                <button type="button" class="pick-btn" id="btn-pick-arrivee" title="Choisir sur la carte" aria-label="Choisir la destination sur la carte">
+                  <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 2a7 7 0 0 0-7 7c0 5.25 7 13 7 13s7-7.75 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="env-section" id="env-section" hidden>
+            <div class="panel-block">
+              <span class="panel-title">Type d'environnement le long de l'itinéraire</span>
+              <div class="env-bar" id="env-bar"></div>
+              <div class="env-scale"><span>0 km</span><span id="env-total">–</span></div>
+              <div class="env-legend" aria-label="Légende de la barre d'environnement">
+                <span><i class="seg-vert"></i>Végétation</span>
+                <span><i class="seg-eau"></i>Eau</span>
+                <span><i class="seg-mix"></i>Mix végé / eau</span>
+                <span><i class="seg-urbain"></i>Urbain</span>
+              </div>
+            </div>
+            <div class="panel-block">
+              <span class="panel-title">Part totale de chaque type d'environnement dans l'itinéraire</span>
+              <div class="treemap" id="treemap"></div>
+            </div>
+          </div>
+          <div class="health">
+            <span class="panel-title">Information santé :</span>
+            <table class="health-table" aria-label="Dépense énergétique estimée">
+              <thead>
+                <tr>
+                  <th></th>
+                  <th>Marche</th>
+                  <th>Course</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th>Kcal dépensées</th>
+                  <td id="kcal-marche">–</td>
+                  <td id="kcal-course">–</td>
+                </tr>
+                <tr>
+                  <th>% dép. journalières</th>
+                  <td id="pct-marche">–</td>
+                  <td id="pct-course">–</td>
+                </tr>
+              </tbody>
+            </table>
+            <div class="health-inputs">
+              <label class="health-field">Sexe
+                <select id="user-sexe">
+                  <option value="">–</option>
+                  <option value="homme">Homme</option>
+                  <option value="femme">Femme</option>
+                </select>
+              </label>
+              <label class="health-field">Poids
+                <span class="health-kg"><input type="number" id="user-poids" min="20" max="250" step="1" inputmode="numeric" placeholder="70"> kg</span>
+              </label>
+            </div>
+            <p id="health-note" class="muted">Calculé pour un homme moyen (70 kg).</p>
+          </div>
+        </aside>
+
+        <main class="main">
+          <div class="calc-header">
+            <h2 class="calc-title">Calculateur par apprentissage IA quantique d'itinéraire en reconnection avec la nature</h2>
+            <div class="calc-header-actions">
+              <button type="button" class="btn-icon btn-theme-sync" id="btn-toggle-theme" aria-pressed="false" title="Activer le mode sombre" aria-label="Activer le mode sombre">
+                <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.389 5.389 0 0 1-4.4 2.26 5.403 5.403 0 0 1-3.14-9.8c-.44-.06-.9-.1-1.36-.1z"/></svg>
+              </button>
+              <button type="button" class="btn-icon" id="btn-tuto-calc" title="Lancer le tutoriel" aria-label="Lancer le tutoriel">?</button>
+            </div>
+          </div>
+          <div class="map-wrapper">
+            <div id="map"></div>
+            <div id="map-message" class="map-message" hidden></div>
+            <div class="legend" id="map-legend" aria-label="Légende"></div>
+            <div class="map-br-controls">
+              <div class="map-br-buttons">
+                <button type="button" class="map-ctrl-btn" id="btn-toggle-basemap" aria-pressed="false" title="Passer au fond de carte Google Satellite">Fond : OSM</button>
+                <button type="button" class="map-ctrl-btn" id="btn-toggle-troncons" aria-pressed="false" title="Afficher la couche des tronçons">Tronçons</button>
+              </div>
+              <div class="north" aria-label="Nord">
+                <svg viewBox="0 0 40 56" width="34" height="48" aria-hidden="true">
+                  <text x="20" y="11" text-anchor="middle" font-size="12" font-weight="700" font-family="Nunito Sans, sans-serif" fill="#23262F">N</text>
+                  <polygon points="20,16 32,52 20,44 8,52" fill="#23262F"/>
+                </svg>
+              </div>
+            </div>
+          </div>
+          <div class="itineraires-bar">
+            <button type="button" class="itin-btn itin-vegetation" id="btn-itin-vegetation" data-type="vegetation" disabled>Itinéraire végétation<small>Place le départ et la destination</small></button>
+            <button type="button" class="itin-btn itin-eau" id="btn-itin-eau" data-type="eau" disabled>Itinéraire eau<small>Données eau à venir</small></button>
+            <button type="button" class="itin-btn itin-bruit" id="btn-itin-bruit" data-type="bruit" disabled>Itinéraire calme<small>Place le départ et la destination</small></button>
+            <button type="button" class="itin-btn itin-rapide" id="btn-itin-rapide" data-type="rapide" disabled>Itinéraire rapide<small>Place le départ et la destination</small></button>
+            <button type="button" class="itin-btn itin-vegeeau" id="btn-itin-vegeeau" data-type="vegeeau" disabled>Itinéraire végé &amp; eau<small>Place le départ et la destination</small></button>
+          </div>
+        </main>
+      </section>
+    </div>
+  </div>
+
+  <dialog id="dialog-data" class="dialog">
+    <form method="dialog">
+      <h3>Base de données (couches)</h3>
+      <p class="muted">Afficher ou masquer les couches sur la carte.</p>
+      <label class="layer-row"><input type="checkbox" data-layers="ems-outline" checked><span class="layer-swatch sw-ems"></span>Emprise EMS</label>
+      <label class="layer-row"><input type="checkbox" data-layers="routes-roads"><span class="layer-swatch sw-route"></span>Routes</label>
+      <label class="layer-row"><input type="checkbox" data-layers="routes-chemins"><span class="layer-swatch sw-chemin"></span>Chemins</label>
+      <ul class="sources">
+        <li><strong>Routes :</strong> BD TOPO (IGN), découpées à chaque intersection.</li>
+        <li><strong>Végétation :</strong> données issues d'images satellitaires.</li>
+        <li><strong>Adresses :</strong> API de géocodage de la Géoplateforme (IGN), Base Adresse Nationale.</li>
+        <li><strong>Part de végétation d'un tronçon :</strong> surface de végétation dans un buffer de 10 m autour du tronçon, divisée par la surface du buffer.</li>
+      </ul>
+      <p class="muted" id="data-stats">Données en cours de chargement…</p>
+      <button class="btn-blue">Fermer</button>
+    </form>
+  </dialog>
+
+  <script src="https://unpkg.com/maplibre-gl@2.1.9/dist/maplibre-gl.js"></script>
+  <script src="https://unpkg.com/@turf/turf@6/turf.min.js"></script>
+  <script src="routing.js"></script>
+  <script src="geocoding.js"></script>
+  <script src="app.js"></script>
+  <script src="story.js"></script>
+</body>
+</html>
+
+
+
+================================================================================
+FICHIER : loops.js
+================================================================================
+
+/* =============================================================================
+   loops.js : boucles de longueur fixée (mode « boucle »)
+   Recherche locale de Pareto LS(24), adaptée de :
+     Lewis & Corcoran (2024), « Fast Algorithms for Computing Fixed-Length Round Trips
+     in Real-World Street Networks », SN Computer Science. https://doi.org/10.1007/s42979-024-03223-3
+
+   Ce qui vient de l'article                         Ce qui est notre adaptation
+   ───────────────────────────────────────────────    ───────────────────────────────────────────────
+   · objectifs f1 = |k − L| et f2 = % de recouvrement  · solutions initiales : l'article appelle l'API
+   · dominance de Pareto + archive non dominée           OpenRouteService (isochrone-polygone) ; ici on
+   · Pareto local search (marquage visité / non visité)  construit les 24 trajets sur NOTRE graphe
+   · graphe de travail G = rues des solutions initiales  (polygones de 4 sommets, 2 tailles × 12 rotations)
+   · voisinage : retirer les arêtes de S, sommet        · choix final : on ajoute un critère de
+     fictif u'_i, arbre BFS depuis u_i, sous-cycles        végétation (absent de l'article)
+   · arrêt : toutes les solutions de l'archive visitées · garde-fou de temps (3 s)
+
+   Le corps exact des algorithmes 3 et 4 n'a pas pu être lu mot à mot : le voisinage est
+   reconstruit d'après leur description (voir README, section « Boucles »).
+============================================================================= */
+
+(function (root) {
+    "use strict";
+
+    const Routing = (typeof module !== "undefined" && module.exports) ? require("./routing.js") : root.Routing;
+
+    const NB_ROTATIONS   = 12;            // 12 trajets par « appel » (n = 4) comme l'API de l'article
+    const SCALES         = [1.0, 0.75];   // 2 « appels » → 24 solutions initiales
+    const DETOUR         = 1.35;          // facteur de détour moyen pour dimensionner le polygone
+    const MAX_LEN_FACTOR = 2;             // on écarte les marches > 2 k
+    const MAX_CYCLES     = 3;             // sous-cycles gardés par sommet
+    const TIME_BUDGET_MS = 3000;
+    const LOOP_TOL       = 0.10;          // choix final : |k − L| ≤ 10 % de k
+    const F2_MAX         = 20;            // choix final : ≤ 20 % de recouvrement
+
+    const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
+
+    // ─── Recherche (Dijkstra borné, tableaux réutilisés) ───────────────────────
+    class Searcher {
+        constructor(graph) {
+            const n = graph.nodes.length;
+            this.g = graph;
+            this.dist = new Float64Array(n);
+            this.stamp = new Int32Array(n);
+            this.prevE = new Int32Array(n);
+            this.cur = 0;
+        }
+        // plus court chemin en longueur ; retourne la liste d'arêtes ou null
+        path(src, dst, maxDist) {
+            if (src === dst) return [];
+            const { g, dist, stamp, prevE } = this;
+            const id = ++this.cur;
+            const heap = new Routing.MinHeap();
+            dist[src] = 0; stamp[src] = id; prevE[src] = -1;
+            heap.push(0, src);
+            while (heap.size) {
+                const [d, u] = heap.pop();
+                if (d > dist[u]) continue;
+                if (u === dst) break;
+                if (d > maxDist) return null;
+                for (const eid of g.nodes[u].adj) {
+                    const e = g.edges[eid];
+                    const v = e.u === u ? e.v : e.u;
+                    const nd = d + e.length;
+                    if (stamp[v] !== id || nd < dist[v]) {
+                        stamp[v] = id; dist[v] = nd; prevE[v] = eid;
+                        heap.push(nd, v);
+                    }
+                }
+            }
+            if (stamp[dst] !== id) return null;
+            const out = [];
+            for (let v = dst; v !== src;) {
+                const eid = prevE[v];
+                out.push(eid);
+                const e = g.edges[eid];
+                v = e.v === v ? e.u : e.v;
+            }
+            return out.reverse();
+        }
+    }
+
+    // ─── Marches fermées : { edges:[ids], verts:[v0 … vl] } ────────────────────
+    function otherEnd(e, u) { return e.u === u ? e.v : e.u; }
+
+    function makeWalk(graph, start, edges) {
+        const verts = [start];
+        let cur = start;
+        for (const id of edges) { cur = otherEnd(graph.edges[id], cur); verts.push(cur); }
+        return { edges, verts };
+    }
+
+    // Suppression des aller-retours immédiats (« pointes » de degré 1)
+    function removeSpurs(edges) {
+        const st = [];
+        for (const id of edges) {
+            if (st.length && st[st.length - 1] === id) st.pop(); else st.push(id);
+        }
+        return st;
+    }
+
+    // ─── Objectifs ─────────────────────────────────────────────────────────────
+    function evaluate(graph, walk, k) {
+        const mult = new Map();
+        let L = 0;
+        for (const id of walk.edges) {
+            L += graph.edges[id].length;
+            mult.set(id, (mult.get(id) || 0) + 1);
+        }
+        let over = 0;
+        for (const [id, x] of mult) over += (x - 1) * graph.edges[id].length;
+        return { f1: Math.abs(k - L), f2: L > 0 ? 100 * over / L : 0, L };
+    }
+
+    // a domine b ? (définition 7 de l'article)
+    function dominates(a, b) {
+        return (a.f1 <= b.f1 && a.f2 < b.f2) || (a.f1 < b.f1 && a.f2 <= b.f2);
+    }
+
+    // ─── 1) Solutions initiales (substitut de la méthode isochrone-polygone) ───
+    function initialSolutions(graph, src, k, searcher, opts = {}) {
+        const scales = opts.scales || SCALES, nRot = opts.rotations || NB_ROTATIONS;
+        const s = graph.nodes[src];
+        const cos = Math.cos(s.lat * Math.PI / 180);
+        const main = [];
+        for (let i = 0; i < graph.nodes.length; i++) {
+            const n = graph.nodes[i];
+            if (n.comp === graph.mainComp) main.push([i, (n.lon - s.lon) * 111320 * cos, (n.lat - s.lat) * 111320]);
+        }
+        const nearest = (x, y) => {
+            let best = -1, bd = Infinity;
+            for (const [i, nx, ny] of main) {
+                const d = (nx - x) ** 2 + (ny - y) ** 2;
+                if (d < bd) { bd = d; best = i; }
+            }
+            return best;
+        };
+
+        // carré inscrit dans un cercle passant par src : src + 3 sommets
+        const build = (rho, theta) => {
+            const cx = rho * Math.cos(theta), cy = rho * Math.sin(theta);
+            const wp = [];
+            for (let j = 1; j <= 3; j++) {
+                const a = theta + Math.PI + j * Math.PI / 2;
+                const p = nearest(cx + rho * Math.cos(a), cy + rho * Math.sin(a));
+                if (p >= 0 && p !== src && wp[wp.length - 1] !== p) wp.push(p);
+            }
+            if (wp.length < 2) return null;
+            const stops = [src, ...wp, src];
+            let edges = [];
+            for (let i = 0; i + 1 < stops.length; i++) {
+                const leg = searcher.path(stops[i], stops[i + 1], 3 * k);
+                if (!leg) return null;
+                edges = edges.concat(leg);
+            }
+            edges = removeSpurs(edges);
+            return edges.length ? edges : null;
+        };
+
+        const sols = [];
+        for (const scale of scales) {
+            for (let r = 0; r < nRot; r++) {
+                const theta = (r / nRot) * 2 * Math.PI;
+                let rho = scale * k / (4 * Math.SQRT2 * DETOUR);
+                let edges = build(rho, theta);
+                if (!edges) continue;
+                const L = makeWalk(graph, src, edges).edges.reduce((a, id) => a + graph.edges[id].length, 0);
+                if (Math.abs(L - k) / k > 0.05) {              // un seul recalibrage de la taille
+                    const e2 = build(rho * k / L, theta);
+                    if (e2) edges = e2;
+                }
+                sols.push(makeWalk(graph, src, edges));
+            }
+        }
+        return sols;
+    }
+
+    // ─── 2) Voisinage (algorithme 4 de l'article, reconstruit) ─────────────────
+    // Pour chaque sommet u_i de S : on retire de G les arêtes de S, on lance un BFS depuis u_i
+    // (le sommet fictif u'_i = « revenir en u_i » n'est jamais ré-expansé). Chaque chemin
+    // trouvé donne un voisin :
+    //   · vers u_j (j > i)  → on remplace le tronçon de S entre u_i et u_j par ce chemin ;
+    //   · vers u'_i         → on insère un sous-cycle en u_i.
+    class Neighbourhood {
+        constructor(graph, adjG) {
+            const n = graph.nodes.length;
+            this.g = graph; this.adj = adjG;
+            this.stamp = new Int32Array(n);
+            this.parE = new Int32Array(n);
+            this.depth = new Int32Array(n);
+            this.cur = 0;
+        }
+        pathTo(v, src) {
+            const out = [];
+            while (v !== src) {
+                const eid = this.parE[v];
+                out.push(eid);
+                v = otherEnd(this.g.edges[eid], v);
+            }
+            return out.reverse();
+        }
+        *neighbours(S, src, maxLen) {
+            const g = this.g, l = S.edges.length;
+            const removed = new Set(S.edges);
+            for (let i = 0; i < l; i++) {
+                const ui = S.verts[i];
+                const id = ++this.cur;
+                const { stamp, parE, depth } = this;
+                // sommets-cibles u_{i+1..l} → indices
+                const targets = new Map();
+                for (let j = i + 1; j <= l; j++) {
+                    const v = S.verts[j];
+                    if (v === ui) continue;
+                    (targets.get(v) || targets.set(v, []).get(v)).push(j);
+                }
+                const head = S.edges.slice(0, i);
+                let cycles = 0;
+
+                stamp[ui] = id; depth[ui] = 0; parE[ui] = -1;
+                const first = new Map();                 // sommet → première arête de son chemin
+                const queue = [ui];
+                for (let q = 0; q < queue.length; q++) {
+                    const x = queue[q];
+                    for (const eid of (this.adj.get(x) || [])) {
+                        if (removed.has(eid)) continue;
+                        const e = g.edges[eid];
+                        const y = otherEnd(e, x);
+                        if (y === ui) {                  // arc entrant vers u_i → u'_i
+                            const fe = x === ui ? eid : first.get(x);
+                            if (cycles < MAX_CYCLES && (x === ui || fe !== eid)) {
+                                const cyc = x === ui ? [eid] : this.pathTo(x, ui).concat(eid);
+                                cycles++;
+                                yield head.concat(cyc, S.edges.slice(i));
+                            }
+                            continue;
+                        }
+                        if (stamp[y] === id) continue;
+                        stamp[y] = id; parE[y] = eid; depth[y] = depth[x] + 1;
+                        first.set(y, x === ui ? eid : first.get(x));
+                        queue.push(y);
+                        const js = targets.get(y);
+                        if (js) {
+                            const p = this.pathTo(y, ui);
+                            for (const j of js) yield head.concat(p, S.edges.slice(j));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ─── 3) Pareto local search (algorithme 3) ─────────────────────────────────
+    function paretoLocalSearch(graph, src, k, starts, opts = {}) {
+        const t0 = now();
+        const budget = opts.timeBudgetMs || TIME_BUDGET_MS;
+        const maxLen = MAX_LEN_FACTOR * k;
+
+        // graphe de travail G : rues des solutions initiales
+        const adj = new Map();
+        const seenEdge = new Set();
+        for (const w of starts) for (const id of w.edges) {
+            if (seenEdge.has(id)) continue;
+            seenEdge.add(id);
+            const e = graph.edges[id];
+            for (const x of e.u === e.v ? [e.u] : [e.u, e.v]) {
+                if (!adj.has(x)) adj.set(x, []);
+                adj.get(x).push(id);
+            }
+        }
+        const nb = new Neighbourhood(graph, adj);
+
+        let archive = [];                       // { walk, f1, f2, L, visited }
+        const pool = new Map();                 // toutes les marches distinctes évaluées
+        const consider = walk => {
+            const key = walk.edges.join("-");
+            if (pool.has(key)) return false;
+            const ev = evaluate(graph, walk, k);
+            const cand = { walk, ...ev, visited: false, key };
+            if (pool.size < 5000) pool.set(key, cand);
+            if (archive.some(a => dominates(a, cand) || (a.f1 === cand.f1 && a.f2 === cand.f2))) return false;
+            archive = archive.filter(a => !dominates(cand, a));
+            archive.push(cand);
+            return true;
+        };
+        starts.forEach(consider);
+
+        let iterations = 0, timedOut = false;
+        for (;;) {
+            const S = archive.filter(a => !a.visited).sort((a, b) => a.f1 - b.f1)[0];
+            if (!S) break;                                          // toutes visitées → fin
+            if (now() - t0 > budget) { timedOut = true; break; }
+            S.visited = true;
+            iterations++;
+            for (const edges of nb.neighbours(S.walk, src, maxLen)) {
+                let L = 0;
+                for (const id of edges) L += graph.edges[id].length;
+                if (L > maxLen) continue;
+                consider(makeWalk(graph, src, edges));
+            }
+        }
+        return { archive, pool: [...pool.values()], iterations, timedOut, ms: now() - t0, nEdgesG: seenEdge.size };
+    }
+
+    // Score d'une marche : Σ surface / Σ aire pour « vege » / « eau », moyenne de bruit_max pour « bruit », ou coût combiné pour « vegeeau »
+    function scoreCrit(graph, c, crit) {
+        if (crit === "vegeeau") {
+            let L = 0, cost = 0;
+            for (const id of c.walk.edges) {
+                const e = graph.edges[id];
+                L += e.length;
+                cost += e.length * (1 + 10 * (1 - e.part)) * (1 + 10 * (1 - e.partEau));
+            }
+            return L > 0 ? cost / L : Infinity;
+        }
+        if (crit === "bruit") {
+            let L = 0, b = 0;
+            for (const id of c.walk.edges) {
+                const e = graph.edges[id];
+                L += e.length; b += e.bruitMax * e.length;
+            }
+            return L > 0 ? b / L : 0;
+        }
+        let a = 0, s = 0;
+        for (const id of c.walk.edges) {
+            const e = graph.edges[id];
+            a += e.aire; s += crit === "eau" ? e.surfaceEau : e.surface;
+        }
+        return a > 0 ? s / a : 0;
+    }
+
+    // ─── 5) Détour imposé A → B (+ N km par rapport au plus court) ─────────────
+    // Même recherche locale que pour les boucles (f1 = |longueur − cible|, f2 = % de recouvrement),
+    // mais avec cible = plus court + détour, et des marches qui vont de A à B.
+    //  · solutions initiales : le plus court chemin + des chemins « A → v → B » où v est un sommet choisi pour que
+    //    la longueur soit proche de la cible ET que le parcours soit vert (plus courts chemins à coût
+    //    longueur × (1 + μ × (1 − part)) pour plusieurs μ) ;
+    //  · la recherche locale ajoute / remplace des tronçons pour ajuster la longueur ;
+    //  · choix final : parmi les marches de longueur = cible ± tolérance et peu redondantes, meilleur score.
+    const DETOUR_MUS    = [0, 3, 12, 48];     // 0 = plus court chemin ; plus μ est grand, plus on cherche le vert
+    const VIA_PER_MU    = 6;                  // sommets intermédiaires gardés par μ
+    const VIA_SPACING_M = 250;                // distance minimale entre deux sommets intermédiaires retenus
+    const F2_MAX_AB     = 15;                 // recouvrement maximal toléré (%), plus strict qu'en boucle
+    const DETOUR_TOL_M  = 100;                // tolérance sur la longueur : max(100 m, 2 % de la cible)
+
+    // Arbre des plus courts chemins (coût paramétré par μ) depuis src : coût, longueur et arête d'arrivée
+    function costTree(graph, src, mu, crit) {
+        const n = graph.nodes.length;
+        const cost = new Float64Array(n).fill(Infinity);
+        const len = new Float64Array(n);
+        const prevE = new Int32Array(n).fill(-1);
+        const heap = new Routing.MinHeap();
+        cost[src] = 0; heap.push(0, src);
+        while (heap.size) {
+            const [d, u] = heap.pop();
+            if (d > cost[u]) continue;
+            for (const eid of graph.nodes[u].adj) {
+                const e = graph.edges[eid];
+                const v = otherEnd(e, u);
+                const nd = d + Routing.edgeCost(e, mu, crit);
+                if (nd < cost[v]) { cost[v] = nd; len[v] = len[u] + e.length; prevE[v] = eid; heap.push(nd, v); }
+            }
+        }
+        return { cost, len, prevE, src };
+    }
+    function treePath(graph, t, v) {          // arêtes de t.src à v
+        const out = [];
+        while (v !== t.src) { const eid = t.prevE[v]; out.push(eid); v = otherEnd(graph.edges[eid], v); }
+        return out.reverse();
+    }
+
+    function detourStarts(graph, src, dst, T, crit, fastestEdges, detourM) {
+        const starts = [], seen = new Set();
+        const add = edges => {
+            edges = removeSpurs(edges);
+            if (!edges.length) return;
+            const key = edges.join("-");
+            if (seen.has(key)) return;
+            seen.add(key); starts.push(makeWalk(graph, src, edges));
+        };
+        add(fastestEdges);
+
+        // Boucles de longueur ≈ détour insérées en 3 points du plus court chemin (15 %, 50 %, 85 %) :
+        // garantit qu'on atteint la longueur voulue même si aucun sommet intermédiaire n'est assez loin.
+        const base = makeWalk(graph, src, fastestEdges);
+        const total = fastestEdges.reduce((s, id) => s + graph.edges[id].length, 0);
+        const searcher = new Searcher(graph);
+        for (const frac of [0.15, 0.5, 0.85]) {
+            let acc = 0, idx = 0;
+            while (idx < fastestEdges.length && acc < frac * total) acc += graph.edges[fastestEdges[idx++]].length;
+            const u = base.verts[idx];
+            for (const w of initialSolutions(graph, u, detourM, searcher, { scales: [1.0], rotations: 4 })) {
+                add(fastestEdges.slice(0, idx).concat(w.edges, fastestEdges.slice(idx)));
+            }
+        }
+
+        const cos = Math.cos(graph.nodes[src].lat * Math.PI / 180);
+        const xy = v => [graph.nodes[v].lon * 111320 * cos, graph.nodes[v].lat * 111320];
+        for (const mu of DETOUR_MUS) {
+            const ta = costTree(graph, src, mu, crit), tb = costTree(graph, dst, mu, crit);
+            const cand = [];
+            for (let v = 0; v < graph.nodes.length; v++) {
+                if (graph.nodes[v].comp !== graph.mainComp || !isFinite(ta.cost[v]) || !isFinite(tb.cost[v])) continue;
+                const L = ta.len[v] + tb.len[v];
+                if (L < 0.8 * T || L > 1.2 * T) continue;
+                // peu coûteux par mètre (vert) et longueur proche de la cible
+                cand.push({ v, rank: ((ta.cost[v] + tb.cost[v]) / L) * (1 + 2 * Math.abs(L - T) / T) });
+            }
+            cand.sort((a, b) => a.rank - b.rank);
+            const chosen = [];
+            for (const c of cand) {
+                if (chosen.length >= VIA_PER_MU) break;
+                const p = xy(c.v);
+                if (chosen.every(o => Math.hypot(p[0] - o[0], p[1] - o[1]) >= VIA_SPACING_M)) { chosen.push(p); chosen[chosen.length - 1].v = c.v; }
+            }
+            for (const o of chosen) {
+                add(treePath(graph, ta, o.v).concat(treePath(graph, tb, o.v).reverse()));
+            }
+        }
+        return starts;
+    }
+
+    /**
+     * Itinéraires A → B dont la longueur vaut (plus court + detourM) ± tolérance, avec le maximum de végétation
+     * (et d'eau si le graphe en contient). Retourne { fastest, target, tolerance, vegetation, water, stats } ou null.
+     */
+    function computeDetour(graph, src, dst, detourM, opts = {}) {
+        const t0 = now();
+        const fastest = Routing.dijkstra(graph, src, dst, 0);
+        if (!fastest) return null;
+        const T = fastest.length + detourM;
+        const tol = Math.max(DETOUR_TOL_M, 0.02 * T);
+        const fastestEdges = fastest.steps.map(s => s.id);
+        const stats = {};
+
+        const solve = crit => {
+            const starts = detourStarts(graph, src, dst, T, crit, fastestEdges, detourM);
+            const res = paretoLocalSearch(graph, src, T, starts, { timeBudgetMs: opts.timeBudgetMs || 1500 });
+            let cands = res.pool.filter(c => c.f1 <= tol && c.f2 <= F2_MAX_AB);
+            if (!cands.length) cands = res.pool.filter(c => c.f1 <= 2 * tol);          // on élargit la fenêtre
+            if (!cands.length) cands = [res.archive.slice().sort((a, b) => a.f1 - b.f1 || a.f2 - b.f2)[0]];
+            const best = cands.map(c => ({ c, sc: scoreCrit(graph, c, crit) }))
+                              .sort((x, y) => ((crit === "bruit" || crit === "vegeeau") ? x.sc - y.sc : y.sc - x.sc) || x.c.f2 - y.c.f2)[0].c;
+            const r = Routing.makeRoute(graph, src, best.walk.edges);
+            r.f1 = best.f1; r.f2 = best.f2; r.detour = r.length - fastest.length;
+            stats[crit] = { nStart: starts.length, nEvaluated: res.pool.length, nCandidates: cands.length, iterations: res.iterations, timedOut: res.timedOut };
+            return r;
+        };
+
+        const vegetation = solve("vege");
+        const rawWater = graph.hasWater ? solve("eau") : null;
+        const water = Routing.hasWaterRoute(rawWater) ? rawWater : null;
+        const rawVegeWater = (graph.hasWater && water) ? solve("vegeeau") : null;
+        const vegeWater = Routing.hasWaterRoute(rawVegeWater) ? rawVegeWater : null;
+        const noise = graph.hasNoise ? solve("bruit") : null;
+        stats.ms = now() - t0;
+        return { fastest, target: T, tolerance: tol, vegetation, water, vegeWater, noise, stats };
+    }
+
+    // ─── 4) Point d'entrée ─────────────────────────────────────────────────────
+    /**
+     * Retourne { best, vegetation, vegetation2, vegetations, archive, stats } ou null.
+     *  best       : boucle de l'article (f1 minimal, puis f2 minimal)
+     *  vegetation : parmi les marches évaluées proches de k et peu redondantes, meilleur Σsurface/Σaire
+     *  vegetation2 : 2e meilleur score, de préférence assez différente de la 1re
+     */
+    function computeLoops(graph, src, k, opts = {}) {
+        const t0 = now();
+        const searcher = new Searcher(graph);
+        const starts = initialSolutions(graph, src, k, searcher);
+        if (!starts.length) return null;
+        const tInit = now() - t0;
+
+        const res = paretoLocalSearch(graph, src, k, starts, opts);
+        const route = c => {
+            const r = Routing.makeRoute(graph, src, c.walk.edges);
+            r.f1 = c.f1; r.f2 = c.f2;
+            return r;
+        };
+
+        const bestC = res.archive.slice().sort((a, b) => a.f1 - b.f1 || a.f2 - b.f2)[0];
+
+        let cands = res.pool.filter(c => c.f1 <= LOOP_TOL * k && c.f2 <= F2_MAX);
+        if (!cands.length) cands = [bestC];
+
+        // Score d'une marche : Σ surface / Σ aire pour « vege » ou « eau »,
+        // et coût = longueur × (1 + μ × (1 − part_vege)) × (1 + μ × (1 − part_eau)) pour « vegeeau »
+        const MU_VEGE_EAU = 10;
+        const score = (c, crit) => scoreCrit(graph, c, crit);
+        const costVegeEau = c => {
+            let L = 0, cost = 0;
+            for (const id of c.walk.edges) {
+                const e = graph.edges[id];
+                L += e.length;
+                cost += e.length * (1 + MU_VEGE_EAU * (1 - e.part)) * (1 + MU_VEGE_EAU * (1 - e.partEau));
+            }
+            return L > 0 ? cost / L : Infinity;
+        };
+        const shared = (c, other) => {
+            const o = new Set(other.walk.edges);
+            let tot = 0, com = 0;
+            for (const id of new Set(c.walk.edges)) { const len = graph.edges[id].length; tot += len; if (o.has(id)) com += len; }
+            return tot > 0 ? com / tot : 1;
+        };
+        // 3 meilleures boucles pour un critère : meilleur score (ou moindre coût), puis les suivantes de préférence assez
+        // différentes (au plus 80 % de longueur en commun avec celles déjà retenues), sinon les suivantes.
+        const top3 = crit => {
+            const ranked = crit === "vegeeau"
+                ? cands.map(c => ({ c, sc: costVegeEau(c) }))
+                    .sort((x, y) => x.sc - y.sc || x.c.f2 - y.c.f2).map(r => r.c)
+                : crit === "bruit"
+                ? cands.map(c => ({ c, sc: score(c, crit) }))
+                    .sort((x, y) => x.sc - y.sc || x.c.f2 - y.c.f2).map(r => r.c)
+                : cands.map(c => ({ c, sc: score(c, crit) }))
+                    .sort((x, y) => y.sc - x.sc || x.c.f2 - y.c.f2).map(r => r.c);
+            const chosen = [];
+            for (const c of ranked) {
+                if (chosen.length >= 3) break;
+                if (chosen.every(o => shared(c, o) <= 0.8)) chosen.push(c);
+            }
+            for (const c of ranked) {
+                if (chosen.length >= 3) break;
+                if (!chosen.includes(c)) chosen.push(c);
+            }
+            return chosen.map(route);
+        };
+
+        const best = route(bestC);
+        const vegetations = top3("vege");
+        const waters = graph.hasWater ? top3("eau").filter(Routing.hasWaterRoute) : [];
+        const vegeWaters = (graph.hasWater && waters.length) ? top3("vegeeau").filter(Routing.hasWaterRoute) : [];
+        const noises = graph.hasNoise ? top3("bruit") : [];
+        const vegetation = vegetations[0];
+        return {
+            best, vegetation, vegetation2: vegetations[1] || null, vegetations, waters, vegeWaters, noises,
+            sameRoute: best.key === vegetation.key,
+            archive: res.archive.map(c => ({ f1: c.f1, f2: c.f2, L: c.L })),
+            stats: {
+                nInitial: starts.length, iterations: res.iterations, nEvaluated: res.pool.length,
+                nCandidates: cands.length, nEdgesG: res.nEdgesG, timedOut: res.timedOut,
+                msInit: tInit, msSearch: res.ms, msTotal: now() - t0
+            }
+        };
+    }
+
+    const api = { computeLoops, computeDetour, evaluate, dominates, removeSpurs, initialSolutions, paretoLocalSearch, Searcher, makeWalk };
+    if (typeof module !== "undefined" && module.exports) module.exports = api;
+    else root.Loops = api;
+
+})(typeof window !== "undefined" ? window : globalThis);
+
+
+
+================================================================================
+FICHIER : routing.js
+================================================================================
+
+/* =============================================================================
+   routing.js : graphe de tronçons + calcul des 2 itinéraires A → B
+
+   Entrée : troncons_classes.geojson (export du Colab), avec par tronçon
+            longueur_m, aire, surface_vege, part_vege, classe.
+
+   1) Itinéraire « le plus rapide » = plus court chemin en distance (Dijkstra).
+   2) Itinéraire « végétation » = chemin qui maximise
+            Σ surface_vege / Σ aire
+      parmi les chemins dont la longueur ≤ plus court × (1 + tolérance).
+      Tolérance dégressive : < 2 km : 50 %, 2–5 km : 30 %, 5–10 km : 20 %, ≥ 10 km : 10 %.
+
+   Pourquoi pas « tous les chemins possibles » ? Leur nombre explose
+   (exponentiel avec le nombre d'intersections). Le problème « maximiser la végétation
+   sous une contrainte de longueur » est un plus-court-chemin sous contrainte (NP-difficile).
+   On le résout par relaxation de Lagrange : on cherche le plus court chemin pour un coût
+        coût(tronçon) = longueur × (1 + μ × (1 − part_vege))
+   et on augmente μ (le chemin devient plus vert, donc plus long) jusqu'à atteindre la
+   limite de distance (dichotomie). On garde, parmi tous les chemins trouvés dans la limite,
+   celui qui a le meilleur score de végétation. C'est une heuristique : très bonne en
+   pratique, mais pas une preuve d'optimalité absolue.
+============================================================================= */
+
+(function (root) {
+    "use strict";
+
+    const SEUIL_VEGE = 0.20;           // même seuil que le Colab (classe « vege »)
+    const AIRE_PAR_METRE = 20;         // repli si « aire » manque : buffer 10 m de chaque côté
+
+    // ─── Tolérance dégressive ──────────────────────────────────────────────────
+    function tolerance(lengthM) {
+        if (lengthM < 2000)  return 0.50;
+        if (lengthM < 5000)  return 0.30;
+        if (lengthM < 10000) return 0.20;
+        return 0.10;
+    }
+
+    // ─── Tas binaire (file de priorité) ────────────────────────────────────────
+    class MinHeap {
+        constructor() { this.a = []; }
+        get size() { return this.a.length; }
+        push(key, val) {
+            const a = this.a;
+            a.push([key, val]);
+            let i = a.length - 1;
+            while (i > 0) {
+                const p = (i - 1) >> 1;
+                if (a[p][0] <= a[i][0]) break;
+                [a[p], a[i]] = [a[i], a[p]];
+                i = p;
+            }
+        }
+        pop() {
+            const a = this.a;
+            const top = a[0];
+            const last = a.pop();
+            if (a.length) {
+                a[0] = last;
+                let i = 0;
+                for (;;) {
+                    const l = 2 * i + 1, r = l + 1;
+                    let m = i;
+                    if (l < a.length && a[l][0] < a[m][0]) m = l;
+                    if (r < a.length && a[r][0] < a[m][0]) m = r;
+                    if (m === i) break;
+                    [a[m], a[i]] = [a[i], a[m]];
+                    i = m;
+                }
+            }
+            return top;
+        }
+    }
+
+    // ─── Construction du graphe ────────────────────────────────────────────────
+    // Les extrémités de tronçons issues du noding du Colab sont identiques d'un tronçon
+    // à l'autre ; on arrondit à 6 décimales (~0,1 m) par sécurité.
+    function nodeKey(c) { return c[0].toFixed(6) + "," + c[1].toFixed(6); }
+
+    function polylineLengthM(coords) {
+        let total = 0;
+        for (let i = 1; i < coords.length; i++) {
+            const [lon1, lat1] = coords[i - 1], [lon2, lat2] = coords[i];
+            const dx = (lon2 - lon1) * 111320 * Math.cos(((lat1 + lat2) / 2) * Math.PI / 180);
+            const dy = (lat2 - lat1) * 111320;
+            total += Math.hypot(dx, dy);
+        }
+        return total;
+    }
+
+    /**
+     * options.excludedNatures      : valeurs de « nature » à exclure (ex. autoroutes)
+     * options.excludedAccesPieton  : valeurs de « acces_pieton » à exclure
+     * Les valeurs exactes dépendent de votre extraction BD TOPO : à ajuster.
+     * Le sens de circulation est ignoré (on marche dans les deux sens).
+     */
+    function buildGraph(geojson, options = {}) {
+        const excludedNatures = (options.excludedNatures || []).map(s => s.toLowerCase());
+        const excludedAcces   = (options.excludedAccesPieton || []).map(s => s.toLowerCase());
+
+        const nodes = [];            // { lon, lat, adj: [edgeId], comp }
+        const index = new Map();
+        const edges = [];
+        let skipped = 0;
+        let hasWater = false;
+        let hasNoise = false;
+        let maxBruit = 0;
+
+        const getNode = c => {
+            const k = nodeKey(c);
+            let id = index.get(k);
+            if (id === undefined) {
+                id = nodes.length;
+                nodes.push({ lon: c[0], lat: c[1], adj: [], comp: -1 });
+                index.set(k, id);
+            }
+            return id;
+        };
+
+        for (const f of geojson.features || []) {
+            const g = f.geometry;
+            const p = f.properties || {};
+            if (!g || g.type !== "LineString" || g.coordinates.length < 2) { skipped++; continue; }
+            if (p.nature && excludedNatures.includes(String(p.nature).toLowerCase())) { skipped++; continue; }
+            if (p.acces_pieton && excludedAcces.includes(String(p.acces_pieton).toLowerCase())) { skipped++; continue; }
+
+            const coords = g.coordinates.map(c => [c[0], c[1]]);
+            const u = getNode(coords[0]);
+            const v = getNode(coords[coords.length - 1]);
+
+            const length  = p.longueur_m > 0 ? +p.longueur_m : polylineLengthM(coords);
+            const aire    = p.aire > 0 ? +p.aire : length * AIRE_PAR_METRE;
+            let   part    = Number.isFinite(p.part_vege) ? +p.part_vege
+                          : (Number.isFinite(p.surface_vege) ? p.surface_vege / aire : 0);
+            part = Math.min(1, Math.max(0, part));
+            const surface = Number.isFinite(p.surface_vege) ? +p.surface_vege : part * aire;
+            const vege    = p.classe ? p.classe === "vege" : part >= SEUIL_VEGE;
+            const rawClass = p.classe_general ? String(p.classe_general).trim().toLowerCase() : "";
+            const isVegeCls = p.classe ? String(p.classe).trim().toLowerCase() === "vege" : vege;
+            const isEauCls  = p.classe_eau ? String(p.classe_eau).trim().toLowerCase() === "eau" : false;
+            const classeGeneral = rawClass || (isVegeCls && isEauCls ? "vegeeau" : isVegeCls ? "vege" : isEauCls ? "eau" : "autre");
+
+            // Eau (optionnel, quand la couche existera) : champs « part_eau » et/ou « surface_eau »
+            const hasEauField = Number.isFinite(p.part_eau) || Number.isFinite(p.surface_eau);
+            if (hasEauField) hasWater = true;
+            let partEau = Number.isFinite(p.part_eau) ? +p.part_eau
+                        : (Number.isFinite(p.surface_eau) ? p.surface_eau / aire : 0);
+            partEau = Math.min(1, Math.max(0, partEau));
+            const surfaceEau = Number.isFinite(p.surface_eau) ? +p.surface_eau : partEau * aire;
+
+            const hasBruitField = Number.isFinite(p.bruit_max);
+            if (hasBruitField) hasNoise = true;
+            const bruitMax = hasBruitField ? Math.max(0, +p.bruit_max) : 0;
+            if (bruitMax > maxBruit) maxBruit = bruitMax;
+
+            const id = edges.length;
+            edges.push({ id, u, v, length, aire, surface, part, vege, partEau, surfaceEau, bruitMax, bruitNorm: 0, classeGeneral, coords, props: p });
+            nodes[u].adj.push(id);
+            if (v !== u) nodes[v].adj.push(id);
+        }
+
+        if (maxBruit > 0) {
+            for (const e of edges) e.bruitNorm = e.bruitMax / maxBruit;
+        }
+
+        // Composantes connexes (BFS) : permet de ne « snapper » que sur le réseau principal
+        let nComp = 0;
+        const sizes = [];
+        for (let s = 0; s < nodes.length; s++) {
+            if (nodes[s].comp !== -1) continue;
+            let size = 0;
+            const stack = [s];
+            nodes[s].comp = nComp;
+            while (stack.length) {
+                const u = stack.pop();
+                size++;
+                for (const eid of nodes[u].adj) {
+                    const e = edges[eid];
+                    const w = e.u === u ? e.v : e.u;
+                    if (nodes[w].comp === -1) { nodes[w].comp = nComp; stack.push(w); }
+                }
+            }
+            sizes.push(size);
+            nComp++;
+        }
+        const mainComp = sizes.length ? sizes.indexOf(Math.max(...sizes)) : -1;
+
+        return { nodes, edges, skipped, nComponents: nComp, mainComp, hasWater, hasNoise };
+    }
+
+    // ─── Accrochage d'un clic au nœud le plus proche (réseau principal) ────────
+    function snapToNode(graph, lon, lat, maxM = 500) {
+        const cos = Math.cos(lat * Math.PI / 180);
+        let best = -1, bestD = Infinity;
+        for (let i = 0; i < graph.nodes.length; i++) {
+            const n = graph.nodes[i];
+            if (n.comp !== graph.mainComp) continue;
+            const d = Math.hypot((n.lon - lon) * 111320 * cos, (n.lat - lat) * 111320);
+            if (d < bestD) { bestD = d; best = i; }
+        }
+        return best >= 0 && bestD <= maxM ? { node: best, dist: bestD } : null;
+    }
+
+    // ─── Dijkstra avec coût paramétré par μ ────────────────────────────────────
+    // crit : "vege" (par défaut), "eau", "vegeeau" ou "bruit"
+const edgeCost = (e, mu, crit) => crit === "vegeeau"
+    ? e.length * (1 + mu * (1 - e.part)) * (1 + mu * (1 - e.partEau))
+    : crit === "bruit"
+    ? e.length * (1 + mu * e.bruitNorm)
+    : e.length * (1 + mu * (1 - (crit === "eau" ? e.partEau : e.part)));
+
+    function makeRoute(graph, src, edgeIds) {
+        let cur = src, length = 0, aire = 0, surface = 0, surfaceEau = 0, noiseLen = 0, lenVege = 0, lenEau = 0, costVE = 0;
+        const MU_VEGE_EAU = 10;
+        const coords = [], steps = [];
+        for (const id of edgeIds) {
+            const e = graph.edges[id];
+            const forward = e.u === cur;
+            const c = forward ? e.coords : e.coords.slice().reverse();
+            for (let i = coords.length ? 1 : 0; i < c.length; i++) coords.push(c[i]);
+            cur = forward ? e.v : e.u;
+            length += e.length; aire += e.aire; surface += e.surface; surfaceEau += e.surfaceEau;
+            noiseLen += e.bruitMax * e.length;
+            costVE += e.length * (1 + MU_VEGE_EAU * (1 - e.part)) * (1 + MU_VEGE_EAU * (1 - e.partEau));
+            const isMix = e.classeGeneral === "vegeeau" || e.classeGeneral === "vege_eau" || e.classeGeneral === "vege-eau";
+            if (e.classeGeneral === "vege" || isMix) lenVege += e.length;
+            if (e.classeGeneral === "eau"  || isMix) lenEau  += e.length;
+            steps.push({ id, length: e.length, vege: e.vege, classeGeneral: e.classeGeneral });
+        }
+        return {
+            steps, coords, length, aire, surface,
+            score: aire > 0 ? surface / aire : 0,      // Σ surface_vege / Σ aire
+            scoreEau: aire > 0 ? surfaceEau / aire : 0,
+            avgBruit: length > 0 ? noiseLen / length : 0,
+            costVegeEau: length > 0 ? costVE / length : Infinity,
+            classScoreVege: length > 0 ? lenVege / length : 0,
+            classScoreEau: length > 0 ? lenEau / length : 0,
+            key: edgeIds.join("-")
+        };
+    }
+
+    function hasWaterRoute(route) {
+        return Boolean(route && Math.round((route.classScoreEau || 0) * 100) > 0);
+    }
+
+    function dijkstra(graph, src, dst, mu, crit) {
+        const n = graph.nodes.length;
+        const dist = new Float64Array(n).fill(Infinity);
+        const prevEdge = new Int32Array(n).fill(-1);
+        const prevNode = new Int32Array(n).fill(-1);
+        const heap = new MinHeap();
+        dist[src] = 0;
+        heap.push(0, src);
+
+        while (heap.size) {
+            const [d, u] = heap.pop();
+            if (d > dist[u]) continue;
+            if (u === dst) break;
+            for (const eid of graph.nodes[u].adj) {
+                const e = graph.edges[eid];
+                const v = e.u === u ? e.v : e.u;
+                const nd = d + edgeCost(e, mu, crit);
+                if (nd < dist[v]) {
+                    dist[v] = nd; prevEdge[v] = eid; prevNode[v] = u;
+                    heap.push(nd, v);
+                }
+            }
+        }
+        if (!isFinite(dist[dst])) return null;
+
+        const ids = [];
+        for (let v = dst; v !== src; v = prevNode[v]) ids.push(prevEdge[v]);
+        ids.reverse();
+        return makeRoute(graph, src, ids);
+    }
+
+    // Part de la longueur de a qui est aussi dans b (tronçons en commun)
+    function sharedFraction(a, b) {
+        const ids = new Set(b.steps.map(s => s.id));
+        let com = 0, tot = 0;
+        for (const s of a.steps) { tot += s.length; if (ids.has(s.id)) com += s.length; }
+        return tot > 0 ? com / tot : 1;
+    }
+
+    // ─── Les itinéraires ───────────────────────────────────────────────────────
+    // Pour un critère (« vege » ou « eau »), jusqu'à 3 itinéraires : meilleur score dans le budget de
+    // distance, puis les suivants de préférence assez différents (au plus 80 % en commun avec ceux pris).
+    function bestAlternatives(graph, src, dst, crit, fastest, budget) {
+        const scoreOf = r => crit === "eau" ? r.scoreEau : r.score;
+        const candidates = [fastest];
+
+        // Phase 1 : on monte μ jusqu'à dépasser le budget
+        let lo = 0, hi = null;
+        for (const mu of [0.1, 0.25, 0.5, 1, 2, 4, 8, 16, 32, 64, 128]) {
+            const r = dijkstra(graph, src, dst, mu, crit);
+            if (r.length <= budget) { candidates.push(r); lo = mu; }
+            else { hi = mu; break; }
+        }
+        // Phase 2 : dichotomie entre le dernier μ valide et le premier μ trop long
+        if (hi !== null) {
+            for (let i = 0; i < 14; i++) {
+                const mid = (lo + hi) / 2;
+                const r = dijkstra(graph, src, dst, mid, crit);
+                if (r.length <= budget) { candidates.push(r); lo = mid; }
+                else hi = mid;
+            }
+        }
+
+        const isBetter = crit === "bruit"
+            ? (x, y) => x.avgBruit - y.avgBruit
+            : crit === "vegeeau"
+            ? (x, y) => x.costVegeEau - y.costVegeEau
+            : (x, y) => scoreOf(y) - scoreOf(x);
+        const uniq = [...new Map(candidates.map(c => [c.key, c])).values()]
+            .sort((x, y) => isBetter(x, y) || x.length - y.length);
+        const alternatives = [];
+        for (const c of uniq) {
+            if (alternatives.length >= 3) break;
+            if (alternatives.every(a => sharedFraction(c, a) <= 0.8)) alternatives.push(c);
+        }
+        for (const c of uniq) {                       // complète avec les suivants s'il en manque
+            if (alternatives.length >= 3) break;
+            if (!alternatives.includes(c)) alternatives.push(c);
+        }
+        return alternatives;
+    }
+
+    function computeRoutes(graph, src, dst, opts = {}) {
+        const fastest = dijkstra(graph, src, dst, 0);
+        if (!fastest) return null;
+
+        const tol    = Number.isFinite(opts.tolerance) ? opts.tolerance : tolerance(fastest.length);
+        const budget = fastest.length * (1 + tol);   // borne basse inutile : le plus court est le minimum
+
+        const alternatives = bestAlternatives(graph, src, dst, "vege", fastest, budget);
+        const waterAlternatives = graph.hasWater
+            ? bestAlternatives(graph, src, dst, "eau", fastest, budget).filter(hasWaterRoute)
+            : [];
+        const vegeWaterAlternatives = (graph.hasWater && waterAlternatives.length)
+            ? bestAlternatives(graph, src, dst, "vegeeau", fastest, budget).filter(hasWaterRoute)
+            : [];
+        const noiseAlternatives = graph.hasNoise
+            ? bestAlternatives(graph, src, dst, "bruit", fastest, budget)
+            : [];
+
+        return {
+            fastest,
+            vegetation: alternatives[0], alternatives,
+            water: waterAlternatives[0] || null, waterAlternatives,
+            vegeWater: vegeWaterAlternatives[0] || null, vegeWaterAlternatives,
+            noise: noiseAlternatives[0] || null, noiseAlternatives,
+            tolerance: tol, budget,
+            sameRoute: fastest.key === alternatives[0].key
+        };
+    }
+
+    const api = { buildGraph, snapToNode, computeRoutes, dijkstra, tolerance, makeRoute, hasWaterRoute, edgeCost, MinHeap, SEUIL_VEGE };
+    if (typeof module !== "undefined" && module.exports) module.exports = api;
+    else root.Routing = api;
+
+})(typeof window !== "undefined" ? window : globalThis);
+
+
+
+================================================================================
+FICHIER : story.css
+================================================================================
+
+/* =============================================
+   story.css : intro + scrollytelling (à charger APRÈS style.css)
+============================================= */
+*, *::before, *::after { box-sizing: border-box; }
+html { height: auto; scroll-behavior: smooth; }
+body { height: auto; overflow: visible; }
+html.calc-locked, body.calc-locked { height: 100%; overflow: hidden !important; }
+html.calc-locked .hero { display: none; }
+
+/* ─── Page 1 : intro plein écran ─── */
+.hero {
+    min-height: 100vh; min-height: 100dvh;
+    display: flex; align-items: center; justify-content: center;
+    padding: 40px 20px; text-align: center;
+    background: var(--bg);
+}
+.hero-inner { width: min(820px, 100%); display: flex; flex-direction: column; align-items: center; gap: 22px; }
+.hero .site-title { font-size: clamp(1.6rem, 4vw, 2.8rem); letter-spacing: -0.01em; }
+.hero-list-title { font-weight: 600; color: var(--ink); margin-bottom: -10px; }
+.hero-routes { list-style: none; display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+.hero-routes li { padding: 8px 18px; border-radius: 4px; font-size: 0.9rem; font-weight: 600; }
+.hr-rapide { background: var(--rap-light); color: var(--rap-text); }
+.hr-veg    { background: var(--veg-light); color: var(--veg-text); }
+.hr-eau    { background: var(--eau-light); color: var(--eau-text); }
+.hr-air    { background: #E0E0D4; color: #4a4437; }
+.hero .btn-blue { padding: 12px 34px; font-size: 1rem; }
+.scroll-hint { font-size: 0.82rem; color: var(--muted); text-decoration: none; }
+.scroll-hint:hover { color: var(--blue); }
+
+/* =============================================
+   CHARTE GRAPHIQUE : chaleureuse, moderne, nature & eau en ville
+   Fraunces (titres) · Nunito Sans (textes) · vert #4D7C0F · accent #ABA549
+   Eau : bleu #2F7F9A ajouté (la charte n'en comporte pas)
+============================================= */
+:root { --accent: #ABA549; --accent-soft: #F0EECF; --leaf: #A3D167; --forest: #284106; --water: #2F7F9A; }
+
+h1, h2, h3, .site-title, .calc-title {
+    font-family: 'Fraunces', Georgia, serif; font-weight: 600; letter-spacing: -0.015em; font-optical-sizing: auto;
+}
+.site-title { font-size: clamp(1.9rem, 3.6vw, 3rem); line-height: 1.12; }
+.calc-title { font-size: clamp(1.05rem, 1.6vw, 1.35rem); color: var(--forest); }
+.dialog h3 { font-size: 1.4rem; color: var(--forest); }
+
+.btn-blue { font-weight: 700; border-width: 2px; border-radius: 999px; padding: 9px 26px; box-shadow: 0 4px 12px rgba(104, 123, 103, 0.28); }
+.btn-blue:hover { transform: translateY(-1px); }
+.seg { border-width: 2px; border-radius: 999px; }
+.seg-btn { font-weight: 700; }
+.search-input, .pick-btn { border-radius: 999px; }
+.itin-btn { border-radius: 999px; font-weight: 700; box-shadow: 0 2px 8px rgba(35, 38, 47, 0.08); }
+.itin-btn small { font-weight: 600; }
+.itin-rapide { background: #E9E9E4; color: #3a3d47; }
+
+.panel { background: #fff; border-right: 1px solid var(--line); box-shadow: 4px 0 24px rgba(35, 38, 47, 0.05); }
+.panel-title { font-weight: 800; font-size: 0.8rem; color: var(--forest); }
+.encart { border: 2px solid var(--veg-light); background: #FBFCF7; border-radius: 18px; }
+.env-section { border-top: 1px solid var(--line); }
+.env-bar, .treemap { border-radius: 10px; border: 1px solid var(--line); overflow: hidden; }
+.tm-cell { border-color: #fff; font-weight: 600; }
+.health { border-top: 1px solid var(--line); background: var(--accent-soft); border-radius: 14px; padding: 12px; }
+.legend { border-radius: 14px; box-shadow: 0 6px 18px rgba(35, 38, 47, 0.12); }
+.legend-swatch { border-radius: 4px; }
+.dialog { border-radius: 22px; }
+.page-calc { border-top: 0; }
+
+/* ─── Page 1 : intro sombre et chaleureuse ─── */
+.hero {
+    position: relative; overflow: hidden; color: #F7F7F4;
+    background:
+        radial-gradient(700px 520px at 10% 8%, rgba(163, 209, 103, 0.28), transparent 62%),
+        radial-gradient(640px 520px at 92% 92%, rgba(171, 165, 73, 0.30), transparent 62%),
+        var(--forest);
+}
+.hero::before, .hero::after { content: ""; position: absolute; border-radius: 50%; pointer-events: none; }
+.hero::before { width: 520px; height: 520px; right: -160px; top: -180px; border: 70px solid rgba(163, 209, 103, 0.10); }
+.hero::after  { width: 300px; height: 300px; left: -90px; bottom: -110px; background: rgba(171, 165, 73, 0.16); }
+.hero-inner { position: relative; z-index: 1; }
+.hero .site-title { color: #F7F7F4; }
+.hero .home-intro { color: #E6F2D0; font-size: 1.1rem; }
+.hero-list-title { color: var(--leaf); font-size: 0.85rem; font-weight: 700; }
+.hero-routes li {
+    display: flex; align-items: center; gap: 9px; font-weight: 700; color: #F7F7F4;
+    background: rgba(247, 247, 244, 0.09); border: 1px solid rgba(163, 209, 103, 0.35); backdrop-filter: blur(4px);
+}
+.hero-routes li::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--leaf); }
+.hero-routes .hr-eau::before   { background: #8CCADB; }
+.hero-routes .hr-rapide::before { background: #F7F7F4; }
+.hero-routes .hr-air::before   { background: var(--accent); }
+.hero .btn-blue { background: var(--accent); border-color: var(--accent); color: var(--ink); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3); }
+.hero .btn-blue:hover { background: #C2BC63; border-color: #C2BC63; }
+.scroll-hint { color: var(--leaf); font-weight: 700; }
+.scroll-hint:hover { color: #fff; }
+
+/* ─── Pop-up GIF qui suit le curseur (liste des itinéraires, page 1) ─── */
+.hero-routes li { cursor: help; }
+.hero-pop {
+    position: fixed; left: 0; top: 0; z-index: 1000;
+    width: 240px; padding: 6px; border-radius: 14px;
+    background: #fff; box-shadow: 0 14px 40px rgba(0, 0, 0, 0.35);
+    pointer-events: none; opacity: 0; visibility: hidden;
+    transition: opacity 0.15s;
+}
+.hero-pop.show { opacity: 1; visibility: visible; }
+.hero-pop img { display: block; width: 100%; height: auto; border-radius: 9px; }
+@media (hover: none) { .hero-pop { display: none; } }
+
+
+/* ─── Boutons de la page de présentation ─── */
+.hero-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; margin-top: 6px; }
+.hero .hero-actions .btn-blue { background: var(--accent); border-color: var(--accent); color: var(--ink); padding: 13px 34px; font-size: 1rem; }
+.hero .hero-actions .btn-blue:hover { background: #C2BC63; border-color: #C2BC63; }
+.btn-ghost {
+    font: inherit; font-size: 1rem; font-weight: 700; cursor: pointer;
+    padding: 11px 32px; color: #F7F7F4; background: rgba(247, 247, 244, 0.08);
+    border: 2px solid rgba(163, 209, 103, 0.6); border-radius: 999px;
+    transition: background 0.15s, transform 0.15s;
+}
+.btn-ghost:hover { background: rgba(163, 209, 103, 0.25); transform: translateY(-1px); }
+.btn-ghost:focus-visible { outline: 3px solid #f5c542; outline-offset: 2px; }
+
+/* =============================================
+   TUTORIEL : visite guidée en fenêtres successives
+============================================= */
+.tour-shield { position: fixed; inset: 0; z-index: 2000; background: transparent; }
+.tour-shield.no-target { background: rgba(35, 38, 47, 0.6); }
+.tour-spot {
+    position: fixed; z-index: 2001; pointer-events: none; border-radius: 16px;
+    border: 3px solid var(--accent);
+    box-shadow: 0 0 0 6px rgba(171, 165, 73, 0.35), 0 0 0 9999px rgba(35, 38, 47, 0.6);
+    transition: all 0.45s cubic-bezier(0.65, 0, 0.35, 1);
+}
+.tour-spot[hidden] { display: none; }
+.tour-card {
+    position: fixed; left: 0; top: 0; z-index: 2002;
+    width: min(380px, calc(100vw - 24px)); padding: 20px 22px 16px;
+    background: #fff; color: var(--text); border-radius: 20px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
+    transition: transform 0.45s cubic-bezier(0.65, 0, 0.35, 1), opacity 0.2s;
+}
+.tour-count {
+    display: inline-block; padding: 3px 11px; border-radius: 999px;
+    background: var(--accent-soft); color: #5d5826; font-size: 0.72rem; font-weight: 800; letter-spacing: 0.04em;
+}
+.tour-card h3 { margin: 10px 0 6px; font-size: 1.35rem; line-height: 1.2; color: var(--forest); }
+.tour-card p { font-size: 0.95rem; line-height: 1.5; }
+.tour-dots { display: flex; gap: 5px; margin: 14px 0 12px; }
+.tour-dots i { flex: 1; height: 4px; border-radius: 2px; background: var(--line); }
+.tour-dots i.on { background: var(--blue); }
+.tour-nav { display: flex; align-items: center; gap: 8px; }
+.tour-nav .tour-skip { margin-right: auto; font: inherit; font-size: 0.82rem; color: var(--muted); background: none; border: 0; cursor: pointer; text-decoration: underline; }
+.tour-nav .btn-blue, .tour-nav .btn-prev { padding: 7px 20px; font-size: 0.88rem; }
+.tour-nav .btn-prev { font: inherit; font-weight: 700; font-size: 0.88rem; color: var(--blue); background: #fff; border: 2px solid var(--blue); border-radius: 999px; cursor: pointer; }
+.tour-nav .btn-prev[hidden] { display: none; }
+.tour-card :focus-visible { outline: 3px solid #f5c542; outline-offset: 2px; border-radius: 8px; }
+html.dark .calc-title,
+html.dark .panel-title,
+html.dark .dialog h3 { color: var(--ink); }
+html.dark .panel { background: #1C201D; border-right-color: var(--line); }
+html.dark .encart { background: #212622; border-color: #364139; }
+html.dark .health { background: #212622; }
+html.dark .itin-rapide { background: var(--rap-light); color: var(--rap-text); }
+html.dark .hero { background: radial-gradient(700px 520px at 10% 8%, rgba(139, 158, 138, 0.16), transparent 62%), #111512; }
+html.dark .tour-card { background: #1C201D; color: var(--text); }
+html.dark .tour-card h3 { color: var(--ink); }
+html.dark .tour-count { background: #2B332D; color: var(--ink); }
+html.dark .tour-nav .btn-prev { background: #1C201D; color: var(--ink); }
+@media (prefers-reduced-motion: reduce) { .tour-spot, .tour-card { transition: none; } }
+
+
+
+================================================================================
+FICHIER : story.js
+================================================================================
+
+/* story.js : page de présentation, accès au calculateur et tutoriel guidé (indépendant de app.js) */
+(function () {
+    "use strict";
+    const $ = (s, r = document) => r.querySelector(s);
+    const calc = $("#page-calc"), pages = $("#pages");
+
+    // ─── Liaison avec le calculateur (dernière page) ───
+    const unlock = () => { calc.inert = false; calc.removeAttribute("inert"); pages.classList.add("show-calc"); };
+    unlock();
+    window.addEventListener("load", () => { unlock(); setTimeout(() => { unlock(); window.dispatchEvent(new Event("resize")); }, 300); });
+
+    let lockTimer = null, returningHome = false;
+
+    function lockCalc() {
+        clearTimeout(lockTimer);
+        if (returningHome || document.documentElement.classList.contains("calc-locked")) return;
+        document.documentElement.classList.add("calc-locked");
+        document.body.classList.add("calc-locked");
+        window.scrollTo({ top: 0, behavior: "instant" });
+        window.dispatchEvent(new Event("resize"));
+    }
+
+    function goCalc(smooth) {
+        unlock();
+        returningHome = false;
+        clearTimeout(lockTimer);
+        if (!smooth || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+            lockCalc();
+            return;
+        }
+        pages.scrollIntoView({ behavior: "smooth", block: "start" });
+        lockTimer = setTimeout(lockCalc, 750);
+    }
+
+    window.addEventListener("scroll", () => {
+        if (returningHome) {
+            if (window.scrollY <= 2) returningHome = false;
+            return;
+        }
+        if (!document.documentElement.classList.contains("calc-locked") && pages.offsetTop > 0 && window.scrollY >= pages.offsetTop - 2) {
+            lockCalc();
+        }
+    }, { passive: true });
+
+    // « Accueil » du calculateur : seul moyen de revenir à la page de présentation
+    document.addEventListener("click", e => {
+        if (e.target.closest("#btn-home")) {
+            e.stopImmediatePropagation();
+            e.preventDefault();
+            clearTimeout(lockTimer);
+            returningHome = true;
+            document.documentElement.classList.remove("calc-locked");
+            document.body.classList.remove("calc-locked");
+            window.scrollTo({ top: pages.offsetTop, behavior: "instant" });
+            requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: "smooth" }));
+            setTimeout(() => { returningHome = false; }, 900);
+        }
+    }, true);
+
+    $("#btn-open-calc").addEventListener("click", () => goCalc(true));
+
+    // ─── Tutoriel : fenêtres successives, une par partie de l'application ───
+    const STEPS = [
+        { title: "Bienvenue dans le calculateur",
+          text: "Cette visite présente chaque partie de l’application en quelques étapes. Utilisez « Suivant » ou les flèches du clavier pour avancer." },
+        { target: ".map-wrapper", title: "La carte",
+          text: "C’est ici qu’apparaîtront vos itinéraires. Déplacez-la, zoomez, ou cliquez dessus pour choisir un point. La légende en haut à droite s’adapte automatiquement aux tracés affichés." },
+        { target: ".itineraires-bar", title: "Les itinéraires",
+          text: "Une fois vos points choisis, un bouton s’active pour chaque type d’itinéraire : le plus rapide, à proximité de la végétation, de l’eau, avec le moins de bruit, ou végé & eau. Cliquez sur un bouton ou sur un tracé pour le mettre en évidence." },
+        { target: ".panel-top-actions", title: "Accueil et export",
+          text: "« Accueil » vous ramène à la page de présentation. « Exporter GPX » devient disponible lorsqu’un itinéraire est sélectionné : vous pouvez l’emporter dans votre application de randonnée." },
+        { target: ".seg", mode: "ab", title: "Le type d’itinéraire",
+          text: "Choisissez « Départ → Arrivé » pour aller d’un point à un autre, ou « Boucle » pour revenir à votre point de départ." },
+        { target: "#encart", mode: "ab", title: "Départ → Arrivé : vos deux points",
+          text: "Indiquez un point de départ et une destination. Deux solutions : écrire une adresse dans le champ de recherche, ou cliquer sur le pin puis choisir un endroit sur la carte (vous pouvez aussi déplacer les pins ensuite)." },
+        { target: () => $("#detour-toggle").closest(".encart-block"), mode: "ab", title: "Le détour imposé",
+          text: "Par défaut (« Auto »), le détour autorisé dépend de la distance. Activez l’interrupteur pour imposer vous-même, de 1 à 15 km, la distance en plus par rapport au chemin le plus court : l’itinéraire fera cette distance de plus (à 2 % près) et passera par le plus de nature possible." },
+        { target: "#encart", mode: "loop", title: "Le mode boucle",
+          text: "Choisissez la distance de la boucle (de 2 à 15 km) avec le curseur, puis le point de départ, de la même façon qu’en mode Départ → Arrivé." },
+        { target: ".panel", mode: "ab", title: "Les résultats",
+          text: "Quand un itinéraire est sélectionné, ce panneau affiche le type d’environnement le long du trajet (la barre colorée) et la composition des tronçons : végétation, eau, urbain." },
+        { target: ".health", mode: "ab", title: "Information santé",
+          text: "Un tableau estime la dépense énergétique à pied (marche, course) ou à vélo selon la distance. Vous pouvez aussi renseigner votre sexe et votre poids, de façon facultative." },
+        { title: "À vous de jouer !",
+          text: "Choisissez vos points, puis cliquez sur un itinéraire. Vous pouvez relancer cette visite à tout moment depuis la page de présentation, avec le bouton « Tutoriel »." }
+    ];
+
+    let root, shield, spot, card, idx = 0, initialMode = null, lastFocus = null;
+
+    const modeBtn = m => $('.seg-btn[data-mode="' + m + '"]', calc);
+    const activeMode = () => { const b = $(".seg-btn.active", calc); return b ? b.dataset.mode : null; };
+    function setMode(m) {
+        const b = m && modeBtn(m);
+        if (b && !b.classList.contains("active")) b.click();
+    }
+    const targetOf = step => typeof step.target === "function" ? step.target() : step.target && $(step.target, calc);
+
+    function build() {
+        root = document.createElement("div");
+        root.innerHTML =
+            '<div class="tour-shield"></div><div class="tour-spot" hidden></div>' +
+            '<div class="tour-card" role="dialog" aria-modal="true" aria-labelledby="tour-title">' +
+            '<span class="tour-count"></span><h3 id="tour-title"></h3><p></p><div class="tour-dots"></div>' +
+            '<div class="tour-nav"><button type="button" class="tour-skip">Passer</button>' +
+            '<button type="button" class="btn-prev">Précédent</button>' +
+            '<button type="button" class="btn-blue tour-next">Suivant</button></div></div>';
+        document.body.appendChild(root);
+        shield = $(".tour-shield", root); spot = $(".tour-spot", root); card = $(".tour-card", root);
+        $(".tour-skip", root).addEventListener("click", close);
+        $(".btn-prev", root).addEventListener("click", () => show(idx - 1));
+        $(".tour-next", root).addEventListener("click", () => (idx === STEPS.length - 1 ? close() : show(idx + 1)));
+        $(".tour-dots", root).innerHTML = STEPS.map(() => "<i></i>").join("");
+    }
+
+    function placeCard(r) {
+        const cw = card.offsetWidth, ch = card.offsetHeight, vw = innerWidth, vh = innerHeight, g = 20;
+        const clamp = (v, a, b) => Math.max(a, Math.min(v, b));
+        let x = (vw - cw) / 2, y = (vh - ch) / 2;
+        if (r) {
+            const midY = clamp(r.top + r.height / 2 - ch / 2, 12, vh - ch - 12);
+            if (r.right + g + cw <= vw - 12)       { x = r.right + g;     y = midY; }
+            else if (r.left - g - cw >= 12)        { x = r.left - g - cw; y = midY; }
+            else if (r.bottom + g + ch <= vh - 12) { x = clamp(r.left, 12, vw - cw - 12); y = r.bottom + g; }
+            else if (r.top - g - ch >= 12)         { x = clamp(r.left, 12, vw - cw - 12); y = r.top - g - ch; }
+            else                                   { x = (vw - cw) / 2; y = vh - ch - 20; }   // cible très grande : fenêtre en bas
+        }
+        card.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+    }
+
+    function measure(step) {
+        const el = targetOf(step);
+        if (!el || !el.offsetWidth) { spot.hidden = true; shield.classList.add("no-target"); placeCard(null); return; }
+        const r = el.getBoundingClientRect(), pad = 8;
+        shield.classList.remove("no-target");
+        spot.hidden = false;
+        Object.assign(spot.style, { left: r.left - pad + "px", top: r.top - pad + "px", width: r.width + pad * 2 + "px", height: r.height + pad * 2 + "px" });
+        placeCard({ left: r.left - pad, top: r.top - pad, right: r.right + pad, bottom: r.bottom + pad, width: r.width + pad * 2, height: r.height + pad * 2 });
+    }
+
+    function show(i) {
+        idx = Math.max(0, Math.min(i, STEPS.length - 1));
+        const step = STEPS[idx];
+        setMode(step.mode);
+        $(".tour-count", root).textContent = "Étape " + (idx + 1) + " / " + STEPS.length;
+        $("h3", card).textContent = step.title;
+        $("p", card).textContent = step.text;
+        [...$(".tour-dots", root).children].forEach((d, k) => d.classList.toggle("on", k <= idx));
+        $(".btn-prev", root).hidden = idx === 0;
+        $(".tour-next", root).textContent = idx === STEPS.length - 1 ? "Terminer" : idx === 0 ? "Commencer" : "Suivant";
+        setTimeout(() => {                      // laisse l'interface changer de mode avant de mesurer
+            const el = targetOf(step);
+            if (el) el.scrollIntoView({ behavior: "instant", block: "nearest" });
+            measure(step);
+            $(".tour-next", root).focus({ preventScroll: true });
+        }, 80);
+    }
+
+    function onKey(e) {
+        if (e.key === "Escape") close();
+        else if (e.key === "ArrowRight") { e.preventDefault(); idx === STEPS.length - 1 ? close() : show(idx + 1); }
+        else if (e.key === "ArrowLeft") { e.preventDefault(); show(idx - 1); }
+    }
+    const onResize = () => measure(STEPS[idx]);
+
+    function open() {
+        if (root) return;
+        lastFocus = document.activeElement;
+        goCalc(false);
+        initialMode = activeMode();
+        document.documentElement.style.overflow = "hidden";
+        build();
+        document.addEventListener("keydown", onKey);
+        window.addEventListener("resize", onResize);
+        setTimeout(() => show(0), 100);
+    }
+
+    function close() {
+        if (!root) return;
+        document.removeEventListener("keydown", onKey);
+        window.removeEventListener("resize", onResize);
+        setMode(initialMode);                       // remet le mode d'origine
+        root.remove(); root = null;
+        document.documentElement.style.overflow = "";
+        if (lastFocus && lastFocus.focus) lastFocus.focus({ preventScroll: true });
+    }
+
+    $("#btn-tuto").addEventListener("click", open);
+    $("#btn-tuto-calc")?.addEventListener("click", open);
+
+    // ─── Pop-up GIF qui suit le curseur sur la liste des itinéraires (page 1) ───
+    (function () {
+        const items = document.querySelectorAll(".hero-routes li[data-gif]");
+        if (!items.length) return;
+        const pop = document.createElement("div");
+        pop.className = "hero-pop";
+        const img = document.createElement("img");
+        img.alt = "";
+        pop.appendChild(img);
+        document.body.appendChild(pop);
+
+        const OFFSET = 18;
+        function place(e) {
+            const w = pop.offsetWidth, h = pop.offsetHeight;
+            let x = e.clientX + OFFSET, y = e.clientY + OFFSET;
+            if (x + w > window.innerWidth - 8)  x = e.clientX - OFFSET - w;
+            if (y + h > window.innerHeight - 8) y = e.clientY - OFFSET - h;
+            pop.style.transform = `translate(${Math.max(8, x)}px, ${Math.max(8, y)}px)`;
+        }
+        items.forEach(li => {
+            new Image().src = li.dataset.gif;
+            li.addEventListener("mouseenter", e => { img.src = li.dataset.gif; pop.classList.add("show"); place(e); });
+            li.addEventListener("mousemove", place);
+            li.addEventListener("mouseleave", () => pop.classList.remove("show"));
+        });
+        window.addEventListener("scroll", () => pop.classList.remove("show"), { passive: true });
+    })();
+})();
+
+
+
+================================================================================
+FICHIER : style.css
+================================================================================
+
+/* =============================================
+   IMPORTS ET VARIABLES GLOBALES
+============================================= */
+@import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400..800&family=Nunito+Sans:opsz,wght@6..12,300..900&display=swap');
+
+:root {
+    --ink: #23262F;
+    --text: #3a3d47;
+    --muted: #7a7d86;
+    --line: #E0E0D4;
+    --bg: #F7F7F4;
+    --bg-soft: #F7F7F4;
+
+    --blue: #8B9E8A;
+    --blue-dark: #637562;
+
+    /* Itinéraires : fond clair par défaut, version foncée au survol / à la sélection */
+    --veg-light: #E6F2D0;     --veg-dark: #378042;     --veg-text: #16701E;
+    --eau-light: #D8ECF2;     --eau-dark: #007296;     --eau-text: #007296;
+    --bruit-light: #EFE2F6;   --bruit-dark: #7D3C98;   --bruit-text: #5B2C6F;
+    --rap-light: #E9E9E4;     --rap-dark: #3a3d47;     --rap-text: #3a3d47;
+    --vegeeau-light: #F4E1E9; --vegeeau-dark: #5E052A; --vegeeau-text: #5E052A;
+
+    --radius: 18px;
+    --panel-w: calc(310px + 2vw);
+}
+
+/* =============================================
+   RESET ET BASE
+============================================= */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body {
+    height: 100%;
+    font-family: 'Nunito Sans', sans-serif;
+    color: var(--text);
+    line-height: 1.5;
+    background: var(--bg);
+}
+body { overflow: hidden; }
+
+button { font-family: inherit; }
+.muted { color: var(--muted); font-size: 0.78rem; }
+
+/* =============================================
+   PAGES + SLIDE VERTICAL
+============================================= */
+.pages {
+    height: 100vh;
+    height: 100dvh;
+    overflow: hidden;
+}
+.pages-inner {
+    height: 200%;
+    transition: transform 0.8s cubic-bezier(0.65, 0, 0.35, 1);
+}
+.pages.show-calc .pages-inner { transform: translateY(-50%); }
+
+.page {
+    height: 50%;
+    overflow-y: auto;
+}
+
+/* =============================================
+   BOUTON BLEU (accueil, navigation)
+============================================= */
+.btn-blue {
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: #fff;
+    background: var(--blue);
+    border: 2px solid var(--blue);
+    border-radius: 6px;
+    padding: 8px 26px;
+    cursor: pointer;
+    transition: background 0.15s, border-color 0.15s;
+}
+.btn-blue:hover:not(:disabled) { background: var(--blue-dark); border-color: var(--blue-dark); }
+.btn-blue:disabled { opacity: 0.55; cursor: not-allowed; box-shadow: none; }
+.btn-blue:disabled:hover { transform: none; }
+.btn-blue:focus-visible,
+.itin-btn:focus-visible,
+.seg-btn:focus-visible,
+.pick-btn:focus-visible,
+.toggle-switch:focus-visible,
+.map-ctrl-btn:focus-visible,
+.btn-icon:focus-visible { outline: 3px solid #f5c542; outline-offset: 2px; }
+
+/* =============================================
+   PAGE D'ACCUEIL
+============================================= */
+.page-home {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 30px 20px;
+    background:
+        radial-gradient(900px 500px at 15% 10%, #e3f2dc 0%, transparent 60%),
+        radial-gradient(800px 500px at 90% 90%, #dcebf9 0%, transparent 60%),
+        var(--bg);
+}
+.home {
+    width: min(760px, 100%);
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    gap: 26px;
+}
+.site-title {
+    font-size: clamp(1.3rem, 2.6vw, 1.9rem);
+    font-weight: 600;
+    color: var(--ink);
+    line-height: 1.3;
+}
+.home-intro { font-size: 1rem; }
+
+.home-steps ul {
+    display: inline-block;
+    text-align: left;
+    margin-top: 6px;
+    padding-left: 22px;
+}
+.home-steps li { margin: 2px 0; }
+
+.home-perso-title { font-weight: 600; color: var(--ink); }
+.weight-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 8px;
+    font-weight: 600;
+}
+.weight-row input {
+    width: 84px;
+    height: 36px;
+    padding: 0 10px;
+    font: inherit;
+    text-align: center;
+    border: 2px solid var(--blue);
+    border-radius: 8px;
+    outline: none;
+}
+.weight-row input:focus { border-color: var(--blue-dark); box-shadow: 0 0 0 3px rgba(139, 158, 138, 0.3); }
+
+.home-actions {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+}
+
+/* =============================================
+   PAGE CALCULATEUR : DISPOSITION
+============================================= */
+.page-calc {
+    display: grid;
+    grid-template-columns: var(--panel-w) 1fr;
+    overflow: hidden;
+    border-top: 1px solid var(--line);
+}
+
+.panel {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 14px;
+    overflow-y: auto;
+    border-right: 1px solid var(--ink);
+    background: var(--bg);
+}
+.panel-top-actions {
+    display: grid;
+    grid-template-columns: 1fr 1.4fr;
+    gap: 8px;
+    align-items: stretch;
+}
+.panel-top-actions .btn-blue {
+    width: 100%;
+    min-width: 0;
+    padding: 7px 10px;
+    font-size: 0.8rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    white-space: nowrap;
+}
+.panel-top-actions .btn-export svg { flex-shrink: 0; }
+
+.panel-block { display: flex; flex-direction: column; gap: 6px; }
+.panel-title {
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--ink);
+    text-align: center;
+}
+
+/* ─── Contrôle segmenté : boucle | Départ → Arrivé ─── */
+.seg {
+    display: grid;
+    grid-template-columns: 1fr 1.4fr;
+    border: 2px solid var(--blue);
+    border-radius: 6px;
+    overflow: hidden;
+}
+.seg-btn {
+    padding: 6px 8px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--blue);
+    background: #fff;
+    border: none;
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s;
+}
+.seg-btn:hover { background: #E9EFE8; }
+.seg-btn.active { background: var(--blue); color: #fff; }
+
+/* ─── Encart (varie selon le type d'itinéraire) ─── */
+.encart {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 12px;
+    border: 1px solid var(--ink);
+    border-radius: var(--radius);
+}
+.encart-block { display: flex; flex-direction: column; gap: 5px; }
+.encart[data-mode="ab"]   .loop-only { display: none; }
+.encart[data-mode="loop"] .ab-only   { display: none; }
+
+.slider {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 6px;
+    border-radius: 3px;
+    background: var(--line);
+    outline: none;
+    cursor: pointer;
+}
+.slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 20px; height: 20px;
+    border-radius: 50%;
+    background: var(--blue);
+    border: 3px solid #fff;
+    box-shadow: 0 0 0 1px var(--ink);
+}
+.slider::-moz-range-thumb {
+    width: 16px; height: 16px;
+    border-radius: 50%;
+    background: var(--blue);
+    border: 3px solid #fff;
+    box-shadow: 0 0 0 1px var(--ink);
+}
+.slider:disabled { opacity: 0.45; cursor: not-allowed; }
+.slider:disabled::-webkit-slider-thumb { background: var(--muted); }
+.slider:disabled::-moz-range-thumb { background: var(--muted); }
+.slider-row,
+.detour-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.slider-wrap {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+.slider-value {
+    flex: 0 0 auto;
+    min-width: 40px;
+    text-align: right;
+    font-size: 0.76rem;
+    font-weight: 700;
+    color: var(--ink);
+    white-space: nowrap;
+}
+.slider-ticks {
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.7rem;
+    color: var(--muted);
+}
+
+/* ─── Petit interrupteur On / Off ─── */
+.toggle-switch {
+    position: relative;
+    flex: 0 0 34px;
+    width: 34px;
+    height: 20px;
+    padding: 0;
+    border: none;
+    border-radius: 999px;
+    background: #C9C9BE;
+    cursor: pointer;
+    transition: background 0.18s;
+}
+.toggle-switch[aria-checked="true"] { background: var(--blue); }
+.toggle-thumb {
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+    transition: transform 0.18s;
+}
+.toggle-switch[aria-checked="true"] .toggle-thumb { transform: translateX(14px); }
+
+.search-row { display: flex; gap: 6px; align-items: center; }
+.search-field { position: relative; flex: 1; min-width: 0; }
+.search-input {
+    width: 100%;
+    min-width: 0;
+    height: 34px;
+    padding: 0 12px;
+    font: inherit;
+    font-size: 0.78rem;
+    color: #fff;
+    background: var(--blue);
+    border: 2px solid var(--blue);
+    border-radius: 6px;
+    outline: none;
+}
+.search-input::placeholder { color: rgba(255, 255, 255, 0.88); }
+.search-input:focus { background: var(--blue-dark); border-color: var(--blue-dark); }
+
+/* ─── Suggestions d'adresses ─── */
+.suggestions {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    z-index: 30;
+    margin-top: 4px;
+    max-height: 260px;
+    overflow-y: auto;
+    list-style: none;
+    background: #fff;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+}
+.suggestions[hidden] { display: none; }
+.suggestions li {
+    padding: 7px 12px;
+    font-size: 0.76rem;
+    line-height: 1.3;
+    color: var(--ink);
+    cursor: pointer;
+}
+.suggestions li small { display: block; color: var(--muted); font-size: 0.68rem; }
+.suggestions li[role="option"]:hover,
+.suggestions li.active { background: #E9EFE8; }
+.suggestions li.status { color: var(--muted); cursor: default; font-style: italic; }
+
+.pick-btn {
+    flex: 0 0 34px;
+    height: 34px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--blue);
+    background: #fff;
+    border: 2px solid var(--blue);
+    border-radius: 50%;
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s;
+}
+.pick-btn:hover,
+.pick-btn.active { background: var(--blue); color: #fff; }
+
+/* ─── Environnement le long de l'itinéraire ─── */
+.env-section {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding-top: 14px;
+    border-top: 1px solid var(--ink);
+}
+.env-section[hidden] { display: none; }
+
+.env-bar {
+    display: flex;
+    height: 22px;
+    border: 1px solid #9aa0a8;
+    background: #fff;
+    overflow: hidden;
+}
+.env-bar .seg-vert  { background: #4D7C0F; }
+.env-bar .seg-blanc { background: #E0E0D4; }
+.env-bar .seg-bleu  { background: #8CCADB; }
+.env-bar .seg-mix   { background: #347D6C; }
+.env-bar .seg-gris  { background: #C9C9BE; }
+.env-scale {
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.68rem;
+    color: var(--muted);
+}
+.env-legend {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 4px 10px;
+    font-size: 0.66rem;
+    color: var(--text);
+}
+.env-legend span { display: inline-flex; align-items: center; gap: 4px; }
+.env-legend i {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+    border: 1px solid #9aa0a8;
+}
+.env-legend .seg-vert   { background: #4D7C0F; }
+.env-legend .seg-eau    { background: #8CCADB; }
+.env-legend .seg-mix    { background: #347D6C; }
+.env-legend .seg-urbain { background: #E0E0D4; }
+
+.treemap {
+    display: flex;
+    flex-direction: column;
+    height: auto;
+    min-height: 150px;
+    border: 1px solid var(--ink);
+}
+.tm-row { display: flex; flex-wrap: wrap; min-height: 46px; }
+.tm-cell {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-width: 78px;
+    min-height: 46px;
+    padding: 4px 6px;
+    font-size: 0.68rem;
+    line-height: 1.2;
+    text-align: center;
+    word-break: break-word;
+    color: var(--ink);
+    border: 1px solid var(--ink);
+    margin: -1px 0 0 -1px;
+}
+.tm-cell strong { font-size: 0.8rem; }
+.tm-veg    { background: #A3D167; }
+.tm-eau    { background: #8CCADB; }
+.tm-mix    { background: #347D6C; color: #fff; min-width: 105px; }
+.tm-urbain { background: #E0E0D4; }
+
+/* ─── Information santé ─── */
+.health {
+    margin-top: auto;
+    padding-top: 12px;
+    border-top: 1px solid var(--ink);
+    text-align: center;
+    font-size: 0.78rem;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.health p:empty { display: none; }
+.health-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.72rem;
+    text-align: center;
+    background: rgba(255, 255, 255, 0.75);
+    border-radius: 8px;
+    overflow: hidden;
+}
+.health-table th,
+.health-table td {
+    padding: 4px 5px;
+    border: 1px solid var(--line);
+}
+.health-table thead th {
+    font-weight: 700;
+    color: var(--ink);
+    background: rgba(139, 158, 138, 0.16);
+}
+.health-table tbody th {
+    text-align: left;
+    font-weight: 600;
+    color: var(--text);
+}
+.health-table td { font-weight: 700; color: var(--ink); }
+.health-inputs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+}
+.health-field {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 0.7rem;
+    font-weight: 700;
+    color: var(--ink);
+    text-align: left;
+}
+.health-kg {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-weight: 600;
+}
+.health-field select,
+.health-field input {
+    width: 100%;
+    min-width: 0;
+    height: 28px;
+    padding: 0 6px;
+    font: inherit;
+    font-size: 0.74rem;
+    color: var(--ink);
+    background: #fff;
+    border: 1px solid var(--blue);
+    border-radius: 6px;
+    outline: none;
+}
+.health-field select:focus,
+.health-field input:focus { border-color: var(--blue-dark); }
+
+/* =============================================
+   CARTE
+============================================= */
+.main {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+}
+.calc-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 14px;
+}
+.calc-title {
+    flex: 1;
+    padding: 0;
+    font-size: clamp(0.95rem, 1.5vw, 1.15rem);
+    font-weight: 600;
+    text-align: center;
+    color: var(--ink);
+}
+.calc-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 0 0 auto;
+}
+.btn-icon {
+    width: 32px;
+    height: 32px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.95rem;
+    font-weight: 800;
+    color: var(--blue-dark);
+    background: #fff;
+    border: 2px solid var(--blue);
+    border-radius: 50%;
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s, transform 0.15s;
+}
+.btn-icon:hover { background: var(--blue); color: #fff; transform: translateY(-1px); }
+.btn-icon[aria-pressed="true"] { background: var(--blue); color: #fff; }
+
+.map-wrapper {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    border-top: 1px solid var(--line);
+}
+#map { position: absolute; inset: 0; }
+
+.map-message {
+    position: absolute;
+    left: 50%;
+    top: 14px;
+    transform: translateX(-50%);
+    z-index: 5;
+    width: min(90%, 560px);
+    padding: 10px 14px;
+    font-size: 0.8rem;
+    color: #d32f2f;
+    background: #ffebee;
+    border: 1px solid #f5c2c7;
+    border-radius: 8px;
+    text-align: center;
+}
+.map-message.info { color: var(--blue-dark); background: #e8efff; border-color: #b9ccff; }
+.map-message[hidden] { display: none; }
+
+/* ─── Légende fixe ─── */
+.legend {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    z-index: 3;
+    padding: 8px 10px;
+    font-size: 0.74rem;
+    background: rgba(247, 247, 244, 0.95);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+}
+.legend:empty { display: none; }
+.legend-title {
+    font-size: 0.7rem;
+    font-weight: 800;
+    color: var(--ink);
+    margin-bottom: 3px;
+}
+.legend-row { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
+.legend-lines {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 3px;
+    width: 36px;
+    flex: 0 0 36px;
+}
+.legend-lines i {
+    display: block;
+    width: 100%;
+    height: 3px;
+    border-radius: 999px;
+    box-shadow: 0 0 0 0.5px rgba(35, 38, 47, 0.25);
+}
+
+/* ─── Contrôles bas-droite (boutons + flèche du nord) ─── */
+.map-br-controls {
+    position: absolute;
+    right: 12px;
+    bottom: 34px;
+    z-index: 3;
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+    pointer-events: none;
+}
+.map-br-buttons {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    pointer-events: auto;
+}
+.map-ctrl-btn {
+    padding: 6px 12px;
+    font-size: 0.74rem;
+    font-weight: 700;
+    color: var(--blue);
+    background: rgba(255, 255, 255, 0.94);
+    border: 2px solid var(--blue);
+    border-radius: 999px;
+    box-shadow: 0 3px 10px rgba(35, 38, 47, 0.14);
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.15s, color 0.15s, transform 0.15s;
+}
+.map-ctrl-btn:hover { transform: translateY(-1px); background: #E9EFE8; }
+.map-ctrl-btn[aria-pressed="true"] { background: var(--blue); color: #fff; }
+.map-ctrl-btn[aria-pressed="true"]:hover { background: var(--blue-dark); border-color: var(--blue-dark); }
+
+.north {
+    padding: 4px 6px;
+    background: rgba(255, 255, 255, 0.85);
+    border-radius: 8px;
+    line-height: 0;
+    pointer-events: none;
+}
+
+/* ─── Popup MapLibre ─── */
+.maplibregl-marker { cursor: grab; }
+.maplibregl-marker:active { cursor: grabbing; }
+.popup { font-family: 'Nunito Sans', sans-serif; font-size: 0.78rem; }
+.popup strong { display: block; margin-bottom: 4px; }
+.popup td:first-child { color: var(--muted); padding-right: 8px; white-space: nowrap; }
+
+/* ─── Boutons d'itinéraire : fond clair → couleur foncée au survol / sélection ─── */
+.itineraires-bar {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 10px;
+    padding: 10px 12px;
+    border-top: 1px solid var(--line);
+    background: #fff;
+}
+.itineraires-bar[data-mode="loop"] { grid-template-columns: repeat(4, 1fr); }
+.itin-btn {
+    min-height: 58px;
+    padding: 8px 8px;
+    font-size: calc(0.82rem + 2pt);
+    font-weight: 600;
+    line-height: 1.25;
+    border: 2px solid transparent;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: background 0.18s, color 0.18s, box-shadow 0.18s;
+}
+.itin-btn small {
+    display: block;
+    font-size: calc(0.66rem + 2pt);
+    font-weight: 400;
+}
+.itin-vegetation { background: var(--veg-light); color: var(--veg-text); }
+.itin-eau        { background: var(--eau-light); color: var(--eau-text); }
+.itin-bruit      { background: var(--bruit-light); color: var(--bruit-text); }
+.itin-rapide     { background: var(--rap-light); color: var(--rap-text); }
+.itin-vegeeau    { background: var(--vegeeau-light); color: var(--vegeeau-text); }
+
+.itin-vegetation:hover:not(:disabled), .itin-vegetation.active { background: var(--veg-dark); color: #fff; }
+.itin-eau:hover:not(:disabled),        .itin-eau.active        { background: var(--eau-dark); color: #fff; }
+.itin-bruit:hover:not(:disabled),      .itin-bruit.active      { background: var(--bruit-dark); color: #fff; }
+.itin-rapide:hover:not(:disabled),     .itin-rapide.active     { background: var(--rap-dark); color: #fff; }
+.itin-vegeeau:hover:not(:disabled),    .itin-vegeeau.active    { background: var(--vegeeau-dark); color: #fff; }
+
+.mock[data-mode="loop"] .itin-rapide { display: none; }
+
+.itin-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
+/* =============================================
+   FENÊTRE « BASE DE DONNÉES »
+============================================= */
+.dialog {
+    margin: auto;
+    width: min(460px, 92vw);
+    padding: 22px;
+    border: none;
+    border-radius: 14px;
+    box-shadow: 0 10px 40px rgba(0, 0, 0, 0.25);
+    font-size: 0.85rem;
+}
+.dialog::backdrop { background: rgba(0, 0, 0, 0.4); }
+.dialog h3 { font-size: 1.1rem; color: var(--ink); margin-bottom: 2px; }
+.dialog form { display: flex; flex-direction: column; gap: 8px; }
+.dialog .btn-blue { align-self: flex-end; margin-top: 6px; }
+
+.layer-row { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.layer-swatch { display: inline-block; width: 28px; height: 10px; border-radius: 2px; }
+.sw-vegetation { background: rgba(163, 209, 103, 0.6); border: 1px solid #284106; }
+.sw-ems    { height: 0; border-top: 2px dashed #637562; }
+.sw-route  { height: 3px; background: #23262F; }
+.sw-chemin { height: 0; border-top: 2px dashed #8A8438; }
+
+.sources { padding-left: 18px; margin-top: 4px; font-size: 0.78rem; color: var(--text); }
+.sources li { margin: 3px 0; }
+
+/* =============================================
+   RESPONSIVE
+============================================= */
+@media (max-width: 900px) {
+    .page-calc {
+        display: block;
+        overflow-y: auto;
+    }
+    .panel {
+        border-right: none;
+        border-bottom: 1px solid var(--ink);
+        overflow: visible;
+    }
+    .main { min-height: 0; }
+    .map-wrapper { flex: none; height: 62vh; min-height: 380px; }
+    .itineraires-bar, .itineraires-bar[data-mode="loop"] { grid-template-columns: 1fr; }
+    .legend { font-size: 0.68rem; }
+    .legend-lines { width: 26px; flex-basis: 26px; }
+    .map-ctrl-btn { font-size: 0.68rem; padding: 5px 10px; }
+}
+
+/* =============================================
+   MODE SOMBRE
+============================================= */
+html.dark {
+    --ink: #EEF2ED;
+    --text: #D3DBD2;
+    --muted: #98A397;
+    --line: #2F3631;
+    --bg: #151816;
+    --bg-soft: #1B1F1C;
+    --blue: #8B9E8A;
+    --blue-dark: #A6B8A5;
+
+    --veg-light: #213825;     --veg-text: #9EDB9E;
+    --eau-light: #19313C;     --eau-text: #7CD6F2;
+    --bruit-light: #2D2138;   --bruit-text: #D5A8EE;
+    --rap-light: #292D2A;     --rap-text: #D3DBD2;
+    --vegeeau-light: #381825; --vegeeau-text: #E9A6BF;
+}
+html.dark .panel,
+html.dark .itineraires-bar,
+html.dark .dialog,
+html.dark .suggestions,
+html.dark .itin-menu { background: #1C201D; color: var(--text); }
+html.dark .encart { background: #212622; border-color: #364139; }
+html.dark .seg-btn,
+html.dark .pick-btn,
+html.dark .btn-icon,
+html.dark .health-field select,
+html.dark .health-field input { background: #1C201D; color: var(--ink); }
+html.dark .seg-btn:hover,
+html.dark .suggestions li[role="option"]:hover,
+html.dark .suggestions li.active,
+html.dark .itin-menu button:hover { background: #2B332D; }
+html.dark .itin-menu button { color: var(--ink); }
+html.dark .itin-menu button.active { background: #252C27; }
+html.dark .health { background: #212622; }
+html.dark .health-table { background: #181C19; }
+html.dark .health-table thead th { background: rgba(139, 158, 138, 0.2); }
+html.dark .env-bar { background: #212622; border-color: #464E48; }
+html.dark .env-bar .seg-blanc,
+html.dark .env-legend .seg-urbain { background: #525954; }
+html.dark .tm-urbain { background: #464D48; color: #EEF2ED; }
+html.dark .tm-veg { color: #162218; }
+html.dark .tm-eau { color: #13252C; }
+html.dark .tm-cell { border-color: #1C201D; }
+html.dark .legend { background: rgba(24, 28, 25, 0.92); color: var(--ink); }
+html.dark .north { background: rgba(28, 32, 29, 0.88); }
+html.dark .north svg text,
+html.dark .north svg polygon { fill: #EEF2ED; }
+html.dark .map-ctrl-btn { background: rgba(28, 32, 29, 0.94); color: var(--ink); }
+html.dark .map-ctrl-btn:hover { background: #2A312C; }
+html.dark .map-ctrl-btn[aria-pressed="true"] { background: var(--blue); color: #151816; }
+html.dark .btn-blue,
+html.dark .search-input { color: #151816; }
+html.dark .search-input::placeholder { color: rgba(21, 24, 22, 0.72); }
+html.dark .search-input:focus { background: var(--blue-dark); border-color: var(--blue-dark); }
+html.dark .maplibregl-popup-content { background: #1C201D; color: var(--ink); }
+html.dark .maplibregl-popup-tip { border-top-color: #1C201D; border-bottom-color: #1C201D; }
+html.dark .map-message.info { background: #1E2A36; color: #CFE4FA; border-color: #364B61; }
+
+@media (prefers-reduced-motion: reduce) {
+    .pages-inner { transition: none; }
+}
+
+
