@@ -141,7 +141,7 @@ document.addEventListener("DOMContentLoaded", () => {
         },
         center: DEFAULT_CENTER,
         zoom: DEFAULT_ZOOM,
-        customAttribution: "Crédits : ZZ, YY, XX, et Classe",   // crédits affichés à côté de « © OpenStreetMap »
+        customAttribution: "Crédits : G. CICHON, B. FANTOU, S. MEYER, M2OTG",   // crédits affichés à côté de « © OpenStreetMap »
         dragRotate: false                 // le nord reste en haut (flèche du nord fixe)
     });
     map.touchZoomRotate.disableRotation();
