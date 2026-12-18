@@ -86,7 +86,7 @@ if (typeof Loops === "undefined") {
 const ANIMATION_MS = 1000;           // durée d'apparition du tracé
 
 // Estimation de la dépense énergétique (marche) : valeurs indicatives
-const ACTIVITY_RATES = { marche: 0.75, course: 1.0, velo: 0.30 };
+const ACTIVITY_RATES = { marche: 0.75, course: 1.0 };
 const DAILY_KCAL_REF = { default: 2000, homme: 2500, femme: 2000 };
 const DEFAULT_WEIGHT = { default: 70, homme: 70, femme: 60 };
 const RECENT_ADDR_KEY = "itineraire_recent_addresses";
@@ -1393,7 +1393,7 @@ function updateHealth(route) {
     const ref  = DAILY_KCAL_REF[sexe] || DAILY_KCAL_REF.default;
 
     if (!route) {
-        ["marche", "course", "velo"].forEach(act => {
+        ["marche", "course"].forEach(act => {
             if ($(`kcal-${act}`)) $(`kcal-${act}`).textContent = "–";
             if ($(`pct-${act}`))  $(`pct-${act}`).textContent  = "–";
         });
